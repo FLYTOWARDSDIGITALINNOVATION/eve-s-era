@@ -17,7 +17,7 @@ const AddProduct = () => {
     materials: "",
     sizes: "XS, S, M, L, XL, XXL, XXXL, 4XL, 5XL",
     colors: "",
-    stock: "0",
+    stock: "",
   });
 
   // Multi-image state: array of { file, preview }
@@ -31,6 +31,7 @@ const AddProduct = () => {
 
   const adminEmail = "admin@gmail.com";
   const navigate = useNavigate();
+  const isSareeCategory = form.category.trim().toLowerCase() === "saree";
 
   useEffect(() => {
     fetch(`${API_BASE_URL}/categories`)
@@ -193,7 +194,17 @@ const AddProduct = () => {
                 <select
                   ref={categoryRef}
                   value={form.category}
-                  onChange={(e) => handleInputChange("category", e.target.value)}
+                  onChange={(e) => {
+                    const category = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      category,
+                      sizes: category.trim().toLowerCase() === "saree"
+                        ? ""
+                        : prev.sizes || "XS, S, M, L, XL, XXL, XXXL, 4XL, 5XL",
+                    }));
+                    if (errors.category) setErrors((prev) => ({ ...prev, category: null }));
+                  }}
                   className={`pink-admin-select ${errors.category ? "input-error" : ""}`}
                 >
                   <option value="">Select Boutique Category</option>
@@ -218,7 +229,7 @@ const AddProduct = () => {
               </div>
             </div>
 
-            <div className="input-group-field">
+            {!isSareeCategory && <div className="input-group-field">
               <label>
                 Available Sizes <span className="optional-label">(Click to toggle or use dropdown)</span>
               </label>
@@ -226,7 +237,7 @@ const AddProduct = () => {
                 value={form.sizes}
                 onChange={(val) => setForm({ ...form, sizes: val })}
               />
-            </div>
+            </div>}
 
             <div className="form-row-double">
               <div className="input-group-field">

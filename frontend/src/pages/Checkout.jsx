@@ -39,8 +39,7 @@ const Checkout = () => {
   const subtotal = cart.reduce((acc, item) => acc + item.price * item.qty, 0);
   const shippingCosts = { standard: 0, express: 9.99, overnight: 24.99 };
   const shippingCost = shippingCosts[selectedShipping];
-  const tax = subtotal * 0.08;
-  const total = subtotal + tax + shippingCost;
+  const total = subtotal + shippingCost;
 
   // Customer Care number from the site's footer, in WhatsApp international format.
   const whatsappNumber = '9163742 26455';
@@ -64,7 +63,7 @@ const Checkout = () => {
       '',
       `Shipping: ${selectedShipping} (₹${shippingCost.toFixed(2)})`,
       `Payment: ${selectedPayment}`,
-      `Total (including 8% tax): ₹${total.toFixed(2)}`
+      `Total: ₹${total.toFixed(2)}`
     ].join('\n');
     return message;
   };
@@ -381,10 +380,6 @@ const Checkout = () => {
                   <span className={shippingCost === 0 ? "free" : ""}>
                     {shippingCost === 0 ? "FREE" : `₹${shippingCost.toFixed(2)}`}
                   </span>
-                </div>
-                <div className="total-row">
-                  <span>Tax (8%)</span>
-                  <span>₹{tax.toFixed(2)}</span>
                 </div>
                 <hr />
                 <div className="total-row final">

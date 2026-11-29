@@ -148,7 +148,7 @@ const ProductDetailPage = () => {
   };
 
   const handleAddToCart = () => {
-    if (product && quantity <= Number(product.stock ?? Infinity) && Number(product.stock ?? 0) > 0) {
+    if (product && quantity <= Math.max(0, Number(product.stock ?? 0)) && Number(product.stock ?? 0) > 0) {
       addToCart({
         ...product,
         qty: quantity,
@@ -166,7 +166,7 @@ const ProductDetailPage = () => {
   };
 
   const handleBuyNow = () => {
-    if (product && quantity <= Number(product.stock ?? Infinity) && Number(product.stock ?? 0) > 0) {
+    if (product && quantity <= Math.max(0, Number(product.stock ?? 0)) && Number(product.stock ?? 0) > 0) {
       addToCart({
         ...product,
         qty: quantity,
@@ -205,8 +205,8 @@ const ProductDetailPage = () => {
     );
   }
 
-  const stockValue = Number(product.stock);
-  const availableStock = Number.isFinite(stockValue) ? Math.max(0, stockValue) : Infinity;
+  const stockValue = Number(product.stock ?? 0);
+  const availableStock = Number.isFinite(stockValue) ? Math.max(0, stockValue) : 0;
   const isOutOfStock = availableStock === 0;
 
   const isManufactured = product.businessModel === "manufactured";
@@ -311,9 +311,11 @@ const ProductDetailPage = () => {
 
             <div className="detail-price-box">
               <span className="price-lbl">₹{product.price}</span>
-              {availableStock <= 3 && (
-                <span className="stock-warning">⚠️ Only {availableStock} items remaining!</span>
-              )}
+              {isOutOfStock ? (
+                <span className="stock-warning">Out of stock</span>
+              ) : availableStock <= 3 ? (
+                <span className="stock-warning">Only {availableStock} items remaining!</span>
+              ) : null}
             </div>
 
             <p className="detail-description">

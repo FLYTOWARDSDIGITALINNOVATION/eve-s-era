@@ -33,6 +33,7 @@ const EditProduct = () => {
   const priceRef = useRef(null);
 
   const adminEmail = "admin@gmail.com";
+  const isSareeCategory = form.category.trim().toLowerCase() === "saree";
 
   useEffect(() => {
     // Fetch categories
@@ -63,9 +64,11 @@ const EditProduct = () => {
           description: data.description || "",
           businessModel: data.businessModel || "manufactured",
           materials: data.materials || "",
-          sizes: cleanSizes.length > 0 ? cleanSizes.join(", ") : "S, M, L, XL, XXL",
+          sizes: String(data.category || "").trim().toLowerCase() === "saree"
+            ? ""
+            : cleanSizes.length > 0 ? cleanSizes.join(", ") : "S, M, L, XL, XXL",
           colors: Array.isArray(data.colors) ? data.colors.join(", ") : (data.colors || "Pink, Rose, Dusty Mauve"),
-          stock: data.stock !== undefined ? String(data.stock) : "15",
+          stock: data.stock !== undefined ? String(data.stock) : "0",
           supplierName: data.supplierName || ""
         });
         setCurrentImages(data.images || (data.image ? [data.image] : []));
@@ -270,7 +273,17 @@ const EditProduct = () => {
                 <select
                   ref={categoryRef}
                   value={form.category}
-                  onChange={(e) => handleInputChange("category", e.target.value)}
+                  onChange={(e) => {
+                    const category = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      category,
+                      sizes: category.trim().toLowerCase() === "saree"
+                        ? ""
+                        : prev.sizes || "S, M, L, XL, XXL",
+                    }));
+                    if (errors.category) setErrors((prev) => ({ ...prev, category: null }));
+                  }}
                   className={`pink-admin-select ${errors.category ? "input-error" : ""}`}
                 >
                   <option value="">Select Boutique Category</option>
@@ -295,13 +308,13 @@ const EditProduct = () => {
               </div>
             </div>
 
-            <div className="input-group-field">
+            {!isSareeCategory && <div className="input-group-field">
               <label>Available Sizes</label>
               <AdminSizeSelector
                 value={form.sizes}
                 onChange={(val) => setForm({ ...form, sizes: val })}
               />
-            </div>
+            </div>}
 
             <div className="form-row-double">
 

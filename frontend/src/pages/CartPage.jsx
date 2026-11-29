@@ -18,8 +18,7 @@ const CartPage = () => {
   );
 
 
-  const tax = subtotal * 0.08;
-  const total = subtotal + tax;
+  const total = subtotal;
 
   return (
     <div className="cart-page-wrapper">
@@ -124,11 +123,6 @@ const CartPage = () => {
                 <div className="summary-row">
                   <span>Subtotal</span>
                   <span>₹{subtotal.toFixed(2)}</span>
-                </div>
-
-                <div className="summary-row">
-                  <span>Tax</span>
-                  <span>₹{tax.toFixed(2)}</span>
                 </div>
 
                 <hr />

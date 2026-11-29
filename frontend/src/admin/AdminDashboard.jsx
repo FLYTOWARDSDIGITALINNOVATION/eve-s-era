@@ -295,7 +295,7 @@ const AdminDashboard = () => {
                             </td>
                             <td>{p.category}</td>
                             <td>₹{p.price}</td>
-                            <td>{p.stock || 10}</td>
+                            <td>{p.stock ?? 0}</td>
                             <td>
                               <div className="table-controls-grp">
                                 <button className="ctrl-btn edit-ctrl" onClick={() => navigate(`/admin/edit-product/${p._id}`)}>
