@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Header from "../components/Header";
 import Footer from "../components/Footer";
-import { FaStar, FaShoppingCart, FaArrowLeft, FaGem, FaLeaf } from "react-icons/fa";
+import { FaStar, FaShoppingCart, FaArrowLeft, FaGem, FaLeaf, FaChevronLeft, FaChevronRight } from "react-icons/fa";
 import { useCart } from "../context/CartContext";
 import { trackEvent } from "../utils/metaPixel";
 import "./ProductDetailPage.css";
@@ -20,7 +20,9 @@ const ProductDetailPage = () => {
 
   const [quantity, setQuantity] = useState(1);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const [selectedSupplierIndex, setSelectedSupplierIndex] = useState(null);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const galleryTouchStartX = useRef(null);
   const lastViewedProductId = useRef(null);
 
   // Review State
@@ -148,30 +150,40 @@ const ProductDetailPage = () => {
   };
 
   const handleAddToCart = () => {
-    if (product && quantity <= Math.max(0, Number(product.stock ?? 0)) && Number(product.stock ?? 0) > 0) {
+    if (product && quantity <= availableStock && availableStock > 0) {
       addToCart({
-        ...product,
+        ...displayProduct,
+        _id: product._id,
+        productId: product._id,
+        parentProductId: product._id,
+        supplierProductId: selectedSupplierProduct?._id || "",
+        stock: selectedSupplierProduct ? availableStock : product.stock,
+        image: displayImage,
         qty: quantity,
         size: selectedSize,
-
       });
       trackEvent("AddToCart", {
-        content_name: product.name,
+        content_name: displayProduct.name,
         content_ids: [String(product._id ?? id)],
         content_type: "product",
-        value: Number(product.price) * quantity,
+        value: Number(displayProduct.price) * quantity,
         currency: "INR",
       });
     }
   };
 
   const handleBuyNow = () => {
-    if (product && quantity <= Math.max(0, Number(product.stock ?? 0)) && Number(product.stock ?? 0) > 0) {
+    if (product && quantity <= availableStock && availableStock > 0) {
       addToCart({
-        ...product,
+        ...displayProduct,
+        _id: product._id,
+        productId: product._id,
+        parentProductId: product._id,
+        supplierProductId: selectedSupplierProduct?._id || "",
+        stock: selectedSupplierProduct ? availableStock : product.stock,
+        image: displayImage,
         qty: quantity,
         size: selectedSize,
-
       });
       navigate("/checkout");
     }
@@ -205,20 +217,51 @@ const ProductDetailPage = () => {
     );
   }
 
-  const stockValue = Number(product.stock ?? 0);
+  const similarProductEntries = Array.isArray(product.similarProducts) && product.similarProducts.length > 0
+    ? product.similarProducts
+    : (Array.isArray(product.similarImages) ? product.similarImages.map((image) => ({ image, name: "Similar Product" })) : []);
+  const selectedSupplierProduct = selectedSupplierIndex === null ? null : similarProductEntries[selectedSupplierIndex];
+  const displayProduct = selectedSupplierProduct ? { ...product, ...selectedSupplierProduct } : product;
+  const stockValue = Number(
+    selectedSupplierProduct?.stock === "" || selectedSupplierProduct?.stock == null
+      ? product.stock ?? 0
+      : displayProduct.stock
+  );
   const availableStock = Number.isFinite(stockValue) ? Math.max(0, stockValue) : 0;
   const isOutOfStock = availableStock === 0;
 
   const isManufactured = product.businessModel === "manufactured";
-  const rawSizes = Array.isArray(product.sizes)
-    ? product.sizes.flatMap(s => typeof s === "string" ? s.split(",") : s)
-    : (typeof product.sizes === "string" ? product.sizes.split(",") : []);
+  const rawSizes = Array.isArray(displayProduct.sizes)
+    ? displayProduct.sizes.flatMap(s => typeof s === "string" ? s.split(",") : s)
+    : (typeof displayProduct.sizes === "string" ? displayProduct.sizes.split(",") : []);
   const sizes = rawSizes
     .map(s => String(s).trim())
     .filter(Boolean)
     .filter(s => !["XS", "3XL", "FREE SIZE", "FREESIZE"].includes(s.toUpperCase()));
-  const productImages = product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []);
-  const displayImage = productImages[selectedImageIndex] || product.image;
+  const mainProductImages = product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []);
+  const normalizeImagePath = (image) => String(image || "")
+    .replace(/^https?:\/\/[^/]+/i, "")
+    .replace(/^\/api(?=\/)/, "")
+    .replace(/\\/g, "/");
+  const mainImagePaths = new Set(mainProductImages.map(normalizeImagePath));
+  const supplierProductEntries = similarProductEntries
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => {
+      const supplierImage = entry.image || entry.images?.[0];
+      return supplierImage && !mainImagePaths.has(normalizeImagePath(supplierImage));
+    });
+  const supplierProductImages = selectedSupplierProduct
+    ? [...new Set([selectedSupplierProduct.image, ...(selectedSupplierProduct.images || [])].filter(Boolean))]
+    : [];
+  const productImages = selectedSupplierProduct
+    ? supplierProductImages
+    : mainProductImages;
+  const displayImage = productImages[selectedImageIndex] || displayProduct.image;
+  const changeProductImage = (direction) => {
+    if (productImages.length < 2) return;
+    setImageLoaded(false);
+    setSelectedImageIndex((index) => (index + direction + productImages.length) % productImages.length);
+  };
   const productCategory = Array.isArray(product.category)
     ? product.category[0]
     : product.category;
@@ -244,44 +287,96 @@ const ProductDetailPage = () => {
               {isManufactured ? <FaGem /> : <FaLeaf />}
               <span>Eves Era</span>
             </div>
-            {!imageLoaded && <div className="shimmer-placeholder" />}
-            <img
-              src={`${API_BASE_URL}${displayImage}`}
-              alt={product.name}
-              className="main-detail-img"
-              onLoad={() => setImageLoaded(true)}
-              style={{
-                opacity: imageLoaded ? 1 : 0,
-                transition: "opacity 0.35s ease-in-out",
+            <div
+              className="main-image-stage"
+              onTouchStart={(event) => { galleryTouchStartX.current = event.changedTouches[0].clientX; }}
+              onTouchEnd={(event) => {
+                if (galleryTouchStartX.current === null) return;
+                const distance = event.changedTouches[0].clientX - galleryTouchStartX.current;
+                if (Math.abs(distance) > 45) changeProductImage(distance < 0 ? 1 : -1);
+                galleryTouchStartX.current = null;
               }}
-              loading="eager"
-              fetchPriority="high"
-              onError={(e) => {
-                setImageLoaded(true);
-                e.target.src = "https://placehold.co/600x800/ffe6e6/ff66b2?text=Eve%27s+Era";
-              }}
-            />
-            
-            {/* Image Gallery Thumbnails */}
-            {productImages.length > 1 && (
-              <div className="image-gallery-thumbs">
-                {productImages.map((img, idx) => (
+            >
+              {!imageLoaded && <div className="shimmer-placeholder" />}
+              <img
+                key={`${selectedSupplierIndex ?? "main"}-${displayImage || "missing"}`}
+                src={`${API_BASE_URL}${displayImage}`}
+                alt={`${product.name} image ${selectedImageIndex + 1}`}
+                className="main-detail-img"
+                onLoad={() => setImageLoaded(true)}
+                style={{ opacity: imageLoaded ? 1 : 0, transition: "opacity 0.35s ease-in-out" }}
+                loading="eager"
+                fetchPriority="high"
+                onError={(event) => {
+                  setImageLoaded(true);
+                  event.target.src = "https://placehold.co/600x800/ffe6e6/ff66b2?text=Eve%27s+Era";
+                }}
+              />
+              {productImages.length > 1 && (
+                <>
+                  <button type="button" className="gallery-slide-arrow previous" onClick={() => changeProductImage(-1)} aria-label="Previous product image">
+                    <FaChevronLeft />
+                  </button>
+                  <button type="button" className="gallery-slide-arrow next" onClick={() => changeProductImage(1)} aria-label="Next product image">
+                    <FaChevronRight />
+                  </button>
+                  <div className="gallery-slide-dots" aria-label="Product image slides">
+                    {productImages.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={selectedImageIndex === idx ? "active" : ""}
+                        onClick={() => {
+                          if (selectedImageIndex !== idx) setImageLoaded(false);
+                          setSelectedImageIndex(idx);
+                        }}
+                        aria-label={`Show product image ${idx + 1}`}
+                        aria-pressed={selectedImageIndex === idx}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            {(mainProductImages.length > 0 || supplierProductEntries.length > 0) && (
+              <div className="similar-product-image-strip" aria-label="Main and supplier product images">
+                {mainProductImages[0] && (
                   <button
-                    key={idx}
-                    className={`thumb-btn ${selectedImageIndex === idx ? "active" : ""}`}
+                    key={`main-product-${mainProductImages[0]}`}
+                    type="button"
+                    className={`similar-product-image-button ${!selectedSupplierProduct ? "active" : ""}`}
                     onClick={() => {
+                      setSelectedSupplierIndex(null);
+                      setSelectedImageIndex(0);
+                      setSelectedSize("");
+                      setQuantity(1);
                       setImageLoaded(false);
-                      setSelectedImageIndex(idx);
                     }}
-                    title={`View image ${idx + 1}`}
+                    aria-label="Show main product"
+                    aria-pressed={!selectedSupplierProduct}
+                  >
+                    <img src={`${API_BASE_URL}${mainProductImages[0]}`} alt={`${product.name} main product`} loading="lazy" />
+                  </button>
+                )}
+                {supplierProductEntries.map(({ entry, index }) => (
+                  <button
+                    key={`${entry.image}-${index}`}
+                    type="button"
+                    className={`similar-product-image-button ${selectedSupplierIndex === index ? "active" : ""}`}
+                    onClick={() => {
+                      setSelectedSupplierIndex(index);
+                      setSelectedImageIndex(0);
+                      setSelectedSize(String(entry.sizes || "").split(",").map((size) => size.trim()).filter(Boolean)[0] || "");
+                      setQuantity(1);
+                      setImageLoaded(false);
+                    }}
+                    aria-label={`Show ${entry.name || "supplier product"} details`}
+                    aria-pressed={selectedSupplierIndex === index}
                   >
                     <img
-                      src={`${API_BASE_URL}${img}`}
-                      alt={`Product ${idx + 1}`}
-                      className="thumb-img"
-                      onError={(e) => {
-                        e.target.src = "https://placehold.co/600x800/ffe6e6/ff66b2?text=Eve%27s+Era";
-                      }}
+                      src={`${API_BASE_URL}${entry.image || entry.images?.[0]}`}
+                      alt={entry.name || `Supplier product ${index + 1}`}
+                      loading="lazy"
                     />
                   </button>
                 ))}
@@ -291,8 +386,16 @@ const ProductDetailPage = () => {
 
           {/* Luxury Specifications Area */}
           <div className="product-info-section">
-            <span className="detail-tag-category">{product.category || "Boutique"}</span>
-            <h1 className="detail-title">{product.name}</h1>
+            {selectedSupplierProduct && (
+              <button type="button" className="supplier-product-back-link" onClick={() => {
+                setSelectedSupplierIndex(null);
+                setSelectedImageIndex(0);
+                setSelectedSize("");
+                setImageLoaded(false);
+              }}>← Back to main product</button>
+            )}
+            <span className="detail-tag-category">{displayProduct.category || "Boutique"}</span>
+            <h1 className="detail-title">{displayProduct.name}</h1>
 
             <div className="detail-rating">
               <div className="stars">
@@ -310,7 +413,7 @@ const ProductDetailPage = () => {
             </div>
 
             <div className="detail-price-box">
-              <span className="price-lbl">₹{product.price}</span>
+              <span className="price-lbl">₹{displayProduct.price}</span>
               {isOutOfStock ? (
                 <span className="stock-warning">Out of stock</span>
               ) : availableStock <= 3 ? (
@@ -319,8 +422,15 @@ const ProductDetailPage = () => {
             </div>
 
             <p className="detail-description">
-              {product.description || `Indulge in the pristine details of our luxury ${product.name.toLowerCase()}. Expertly selected to bring you the premium boutique feel that characterizes Eve's Era.`}
+              {displayProduct.description || `Indulge in the pristine details of our luxury ${String(displayProduct.name || "product").toLowerCase()}. Expertly selected to bring you the premium boutique feel that characterizes Eve's Era.`}
             </p>
+            {selectedSupplierProduct && (selectedSupplierProduct.colors || selectedSupplierProduct.materials) && (
+              <p className="supplier-product-extra-details">
+                {selectedSupplierProduct.colors && <span>Colour: {selectedSupplierProduct.colors}</span>}
+                {selectedSupplierProduct.colors && selectedSupplierProduct.materials && <span> · </span>}
+                {selectedSupplierProduct.materials && <span>Material: {selectedSupplierProduct.materials}</span>}
+              </p>
+            )}
 
             {/* Sizes picker */}
             {sizes.length > 0 && (
@@ -372,7 +482,7 @@ const ProductDetailPage = () => {
         </div>
 
         {/* Manufacturing details segment */}
-        {isManufactured && (
+        {isManufactured && !selectedSupplierProduct && (
           <div className="manufacturing-details-block animate-fade-in">
             <div className="mfg-icon-box">🎀</div>
             <div className="mfg-content">

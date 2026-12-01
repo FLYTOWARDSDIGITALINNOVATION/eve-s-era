@@ -3,6 +3,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { FaArrowLeft, FaPlus, FaCloudUploadAlt, FaTimes } from "react-icons/fa";
 import AdminSizeSelector from "../components/AdminSizeSelector";
+import SimilarProductsEditor from "./SimilarProductsEditor";
 import { compressImageFile } from "../utils/imageCompressor";
 import "./AddProduct.css";
 
@@ -22,6 +23,7 @@ const AddProduct = () => {
 
   // Multi-image state: array of { file, preview }
   const [images, setImages] = useState([]);
+  const [similarProducts, setSimilarProducts] = useState([]);
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -116,6 +118,23 @@ const AddProduct = () => {
     images.forEach(({ file }) => {
       formData.append("images", file);
     });
+    let similarImageIndex = 0;
+    const similarProductsData = similarProducts.map(({ file, preview, image, galleryFiles, galleryPreviews, ...fields }) => {
+      const item = fields;
+      if (file) {
+        formData.append("similarProductImages", file);
+        item.imageIndex = similarImageIndex++;
+      } else if (image) item.image = image;
+      if (galleryFiles?.length) {
+        item.galleryImageIndexes = galleryFiles.map((galleryFile) => {
+          const galleryIndex = formData.getAll("similarProductGalleryImages").length;
+          formData.append("similarProductGalleryImages", galleryFile);
+          return galleryIndex;
+        });
+      }
+      return item;
+    });
+    formData.append("similarProducts", JSON.stringify(similarProductsData));
 
     try {
       const res = await fetch(`${API_BASE_URL}/admin/product`, {
@@ -208,13 +227,10 @@ const AddProduct = () => {
                   className={`pink-admin-select ${errors.category ? "input-error" : ""}`}
                 >
                   <option value="">Select Boutique Category</option>
-                  {categories.map((c) => (
-                    <option key={c._id} value={c.name}>{c.name}</option>
-                  ))}
+                  {categories.map((c) => <option key={c._id} value={c.name}>{c.name}</option>)}
                 </select>
                 {errors.category && <span className="field-error-msg">{errors.category}</span>}
               </div>
-
               <div className="input-group-field">
                 <label>Listing Price (₹) <span className="required-asterisk">*</span></label>
                 <input
@@ -228,6 +244,8 @@ const AddProduct = () => {
                 {errors.price && <span className="field-error-msg">{errors.price}</span>}
               </div>
             </div>
+
+
 
             {!isSareeCategory && <div className="input-group-field">
               <label>
@@ -277,6 +295,8 @@ const AddProduct = () => {
               </div>
             )}
 
+
+
             <div className="input-group-field">
               <label>Description Details</label>
               <textarea
@@ -287,10 +307,7 @@ const AddProduct = () => {
                 rows={4}
               />
             </div>
-          </div>
 
-          {/* RIGHT: Multi-Image Upload */}
-          <div className="form-upload-column">
             <label className="upload-header-lbl">
               Showcase Images <span className="optional-label">(up to 5)</span>
             </label>
@@ -346,6 +363,12 @@ const AddProduct = () => {
                 )}
               </div>
             )}
+
+          </div>
+
+          {/* RIGHT: Multi-Image Upload */}
+          <div className="form-upload-column">
+            <SimilarProductsEditor entries={similarProducts} onChange={setSimilarProducts} categories={categories} />
 
             <button className="submit-form-btn" onClick={handleSubmit} disabled={isSubmitting}>
               {isSubmitting ? "Listing Fashion Piece..." : <><FaPlus /> List Fashion Piece</>}

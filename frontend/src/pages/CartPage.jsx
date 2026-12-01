@@ -1,5 +1,5 @@
 import API_BASE_URL from '../api';
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCart } from "../context/CartContext";
 import { Trash2, ChevronLeft } from "lucide-react";
@@ -11,6 +11,59 @@ const CartPage = () => {
   const { cart, removeFromCart, updateQty } = useCart();
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem("user"));
+  const [productsById, setProductsById] = useState({});
+  const [stockCheckComplete, setStockCheckComplete] = useState(false);
+  const productIds = [...new Set(cart.map((item) => item.parentProductId || item.productId || item._id || item.id).filter(Boolean))].join(",");
+
+  useEffect(() => {
+    if (!productIds) {
+      setStockCheckComplete(true);
+      return;
+    }
+    let cancelled = false;
+    setStockCheckComplete(false);
+    Promise.all(productIds.split(",").map(async (id) => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/products/${id}`);
+        if (!response.ok) return [id, null];
+        const product = await response.json();
+        return [id, product];
+      } catch {
+        return [id, null];
+      }
+    })).then((entries) => {
+      if (!cancelled) {
+        setProductsById((current) => ({ ...current, ...Object.fromEntries(entries.filter(([, product]) => product !== null)) }));
+        setStockCheckComplete(true);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [productIds]);
+
+  const getItemStock = (item) => {
+    const id = item.parentProductId || item.productId || item._id || item.id;
+    const product = productsById[id];
+    if (!product) return undefined;
+    const supplierProduct = item.supplierProductId
+      ? product.similarProducts?.find((entry) => String(entry._id) === String(item.supplierProductId))
+      : product.similarProducts?.find((entry) =>
+          String(entry.name || "").trim().toLowerCase() === String(item.name || "").trim().toLowerCase() &&
+          Number(entry.price) === Number(item.unitPrice || item.price)
+        );
+    if (item.supplierProductId || supplierProduct) {
+      if (!supplierProduct) return 0;
+      const supplierStock = supplierProduct.stock;
+      return supplierStock === "" || supplierStock == null
+        ? Math.max(0, Number(product.stock) || 0)
+        : Math.max(0, Number(supplierStock) || 0);
+    }
+    return Math.max(0, Number(product.stock) || 0);
+  };
+
+  const hasUnavailableItems = !stockCheckComplete || cart.some((item) => {
+    const stock = getItemStock(item);
+    return stock === undefined || stock === 0 || Number(item.qty) > stock;
+  });
 
   const subtotal = cart.reduce(
     (acc, item) => acc + (Number(item.unitPrice || item.price) * Number(item.qty)),
@@ -61,9 +114,13 @@ const CartPage = () => {
                 if (imageSrc.startsWith("/")) {
                   imageSrc = `${API_BASE_URL}${imageSrc}`;
                 }
+                const itemId = item.productId || item._id || item.id;
+                const stock = getItemStock(item);
+                const isOutOfStock = stock === 0;
+                const exceedsStock = stock > 0 && Number(item.qty) > stock;
 
                 return (
-                  <div key={item.productId} className="cart-product-card">
+                  <div key={`${itemId}-${item.supplierProductId || "main"}-${item.size || "default"}`} className={`cart-product-card ${isOutOfStock ? "is-out-of-stock" : ""}`}>
                     <img
                       src={imageSrc}
                       alt={item.name}
@@ -78,6 +135,8 @@ const CartPage = () => {
                       <div className="product-header">
                         <div>
                           <h3>{item.name}</h3>
+                          {isOutOfStock && <span className="cart-stock-status out">Out of stock</span>}
+                          {exceedsStock && <span className="cart-stock-status low">Only {stock} left — reduce quantity</span>}
                           {item.size && (
                             <span style={{ fontSize: '12px', color: '#c48b9f', fontWeight: '600', display: 'inline-block', marginTop: '2px' }}>
                               Size: {item.size}
@@ -86,7 +145,7 @@ const CartPage = () => {
                         </div>
                         <button
                           className="delete-btn"
-                          onClick={() => removeFromCart(item.productId)}
+                          onClick={() => removeFromCart(item.productId, item.supplierProductId || "")}
                         >
                           <Trash2 size={18} />
                         </button>
@@ -94,11 +153,11 @@ const CartPage = () => {
 
                       <div className="product-footer">
                         <div className="qty-controls">
-                          <button onClick={() => updateQty(item.productId, item.qty - 1)}>
+                          <button onClick={() => updateQty(item.productId, item.qty - 1, item.supplierProductId || "")} disabled={isOutOfStock}>
                             -
                           </button>
                           <span>{item.qty}</span>
-                          <button onClick={() => updateQty(item.productId, item.qty + 1)}>
+                          <button onClick={() => updateQty(item.productId, item.qty + 1, item.supplierProductId || "")} disabled={!stockCheckComplete || stock === undefined || isOutOfStock || item.qty >= stock}>
                             +
                           </button>
                         </div>
@@ -134,6 +193,8 @@ const CartPage = () => {
 
                 <button
                   className="checkout-full-btn"
+                  disabled={hasUnavailableItems}
+                  title={hasUnavailableItems ? "Update unavailable items before checkout" : "Proceed to checkout"}
                   onClick={() => {
                     if (!user) {
                       navigate("/auth", { state: { from: "/checkout", isLogin: false } });
@@ -144,6 +205,7 @@ const CartPage = () => {
                 >
                   Proceed to Checkout
                 </button>
+                {hasUnavailableItems && <p className="cart-stock-note">{stockCheckComplete ? "Remove out of stock items or adjust quantities to continue." : "Checking item availability..."}</p>}
               </div>
             </div>
           </div>

@@ -1,8 +1,9 @@
 import API_BASE_URL from '../api';
 import React, { useEffect, useState, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { FaArrowLeft, FaPlus, FaCloudUploadAlt, FaTimes } from "react-icons/fa";
+import { FaArrowLeft, FaCloudUploadAlt, FaTimes } from "react-icons/fa";
 import AdminSizeSelector from "../components/AdminSizeSelector";
+import SimilarProductsEditor from "./SimilarProductsEditor";
 import { compressImageFile } from "../utils/imageCompressor";
 import "./AddProduct.css"; // Reuse styling
 
@@ -24,6 +25,7 @@ const EditProduct = () => {
   });
   const [images, setImages] = useState([]);
   const [currentImages, setCurrentImages] = useState([]);
+  const [similarProducts, setSimilarProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
@@ -72,6 +74,9 @@ const EditProduct = () => {
           supplierName: data.supplierName || ""
         });
         setCurrentImages(data.images || (data.image ? [data.image] : []));
+        setSimilarProducts(Array.isArray(data.similarProducts) && data.similarProducts.length > 0
+          ? data.similarProducts
+          : (Array.isArray(data.similarImages) ? data.similarImages.map((image) => ({ image, name: "", price: "", category: "", description: "" })) : []));
         setLoading(false);
       })
       .catch((err) => {
@@ -97,7 +102,7 @@ const EditProduct = () => {
     }
 
     const existing = new Set(images.map((i) => i.file.name + i.file.size));
-    const slotsLeft = Math.max(0, 5 - images.length);
+    const slotsLeft = Math.max(0, 5 - currentImages.length - images.length);
     const toAdd = processedFiles
       .filter((f) => !existing.has(f.name + f.size))
       .slice(0, slotsLeft)
@@ -114,6 +119,43 @@ const EditProduct = () => {
 
   const removeCurrentImage = (imagePath) => {
     setCurrentImages((prev) => prev.filter((img) => img !== imagePath));
+  };
+
+  const handleSimilarProductsChange = async (nextProducts) => {
+    setSimilarProducts(nextProducts);
+    const formData = new FormData();
+    let imageIndex = 0;
+    const productEntries = nextProducts.map(({ file, preview, image, galleryFiles, galleryPreviews, ...fields }) => {
+      const entry = { ...fields };
+      if (file) {
+        formData.append("similarProductImages", file);
+        entry.imageIndex = imageIndex++;
+      } else if (image) entry.image = image;
+      if (galleryFiles?.length) {
+        entry.galleryImageIndexes = galleryFiles.map((galleryFile) => {
+          const galleryIndex = formData.getAll("similarProductGalleryImages").length;
+          formData.append("similarProductGalleryImages", galleryFile);
+          return galleryIndex;
+        });
+      }
+      return entry;
+    });
+    formData.append("similarProducts", JSON.stringify(productEntries));
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/product/${id}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Could not save similar products.");
+      nextProducts.forEach((entry) => (entry.galleryPreviews || []).forEach((previewUrl) => URL.revokeObjectURL(previewUrl)));
+      setSimilarProducts(Array.isArray(data.similarProducts) ? data.similarProducts : nextProducts);
+    } catch (err) {
+      console.error("Save Similar Products Error:", err);
+      alert(err.message || "Could not save similar products.");
+    }
   };
 
   const handleInputChange = (field, value) => {
@@ -179,6 +221,23 @@ const EditProduct = () => {
     images.forEach(({ file }) => {
       formData.append("images", file);
     });
+    let similarImageIndex = 0;
+    const similarProductsData = similarProducts.map(({ file, preview, image, galleryFiles, galleryPreviews, ...fields }) => {
+      const item = fields;
+      if (file) {
+        formData.append("similarProductImages", file);
+        item.imageIndex = similarImageIndex++;
+      } else if (image) item.image = image;
+      if (galleryFiles?.length) {
+        item.galleryImageIndexes = galleryFiles.map((galleryFile) => {
+          const galleryIndex = formData.getAll("similarProductGalleryImages").length;
+          formData.append("similarProductGalleryImages", galleryFile);
+          return galleryIndex;
+        });
+      }
+      return item;
+    });
+    formData.append("similarProducts", JSON.stringify(similarProductsData));
 
     try {
       const res = await fetch(`${API_BASE_URL}/admin/product/${id}`, {
@@ -206,7 +265,7 @@ const EditProduct = () => {
       }
 
       if (res.ok) {
-        alert("Product updated in Eves Era boutique!");
+        alert("Product updated successfully!");
         navigate("/admin?tab=products");
       } else {
         alert(data.message || "Failed to update product");
@@ -374,29 +433,16 @@ const EditProduct = () => {
                 rows={4}
               />
             </div>
-          </div>
 
-          {/* RIGHT: Image Upload */}
-          <div className="form-upload-column">
             <label className="upload-header-lbl">Showcase Images (Up to 5)</label>
-            
-            {/* Current Images */}
+
             {currentImages.length > 0 && (
               <div className="images-grid">
                 <p className="gallery-label">Current Images</p>
                 {currentImages.map((imgPath, idx) => (
                   <div key={idx} className="image-thumbnail">
-                    <img
-                      src={`${API_BASE_URL}${imgPath}`}
-                      alt={`Current product ${idx + 1}`}
-                      className="thumbnail-img"
-                    />
-                    <button
-                      type="button"
-                      className="remove-image-btn"
-                      onClick={() => removeCurrentImage(imgPath)}
-                      title="Remove image"
-                    >
+                    <img src={`${API_BASE_URL}${imgPath}`} alt={`Current product ${idx + 1}`} className="thumbnail-img" />
+                    <button type="button" className="remove-image-btn" onClick={() => removeCurrentImage(imgPath)} title="Remove image">
                       <FaTimes />
                     </button>
                   </div>
@@ -404,23 +450,13 @@ const EditProduct = () => {
               </div>
             )}
 
-            {/* New Images to Upload */}
             {images.length > 0 && (
               <div className="images-grid">
                 <p className="gallery-label">New Images to Upload</p>
                 {images.map(({ preview }, idx) => (
-                  <div key={idx} className="image-thumbnail">
-                    <img
-                      src={preview}
-                      alt={`New product ${idx + 1}`}
-                      className="thumbnail-img"
-                    />
-                    <button
-                      type="button"
-                      className="remove-image-btn"
-                      onClick={() => removeImage(idx)}
-                      title="Remove image"
-                    >
+                  <div key={preview} className="image-thumbnail">
+                    <img src={preview} alt={`New product ${idx + 1}`} className="thumbnail-img" />
+                    <button type="button" className="remove-image-btn" onClick={() => removeImage(idx)} title="Remove image">
                       <FaTimes />
                     </button>
                   </div>
@@ -428,12 +464,8 @@ const EditProduct = () => {
               </div>
             )}
 
-            {/* Upload Area */}
             {currentImages.length + images.length < 5 && (
-              <div
-                className="dropzone-box"
-                onClick={() => document.getElementById("productImageFile").click()}
-              >
+              <div className="dropzone-box" onClick={() => document.getElementById("productImageFile").click()}>
                 <div className="dropzone-msg">
                   <FaCloudUploadAlt className="upload-icon-form" />
                   <span>Click or drag image files here</span>
@@ -441,7 +473,7 @@ const EditProduct = () => {
                 </div>
               </div>
             )}
-            
+
             <input
               type="file"
               id="productImageFile"
@@ -450,6 +482,12 @@ const EditProduct = () => {
               multiple
               onChange={handleImagesChange}
             />
+
+          </div>
+
+          {/* RIGHT: Image Upload */}
+          <div className="form-upload-column">
+            <SimilarProductsEditor entries={similarProducts} onChange={handleSimilarProductsChange} categories={categories} />
 
             <button className="submit-form-btn" onClick={handleSubmit} disabled={isSubmitting}>
               {isSubmitting ? "Saving..." : "Save Specifications Changes"}

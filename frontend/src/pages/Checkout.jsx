@@ -20,6 +20,8 @@ const Checkout = () => {
   // State for selection logic
   const [selectedShipping, setSelectedShipping] = useState('standard');
   const [selectedPayment, setSelectedPayment] = useState('card');
+  const [isPreparingOrder, setIsPreparingOrder] = useState(false);
+  const [checkoutAlert, setCheckoutAlert] = useState('');
 
   // State for shipping information
   const [shippingInfo, setShippingInfo] = useState({
@@ -37,7 +39,7 @@ const Checkout = () => {
 
   // Calculations
   const subtotal = cart.reduce((acc, item) => acc + item.price * item.qty, 0);
-  const shippingCosts = { standard: 0, express: 9.99, overnight: 24.99 };
+  const shippingCosts = { standard: 50 };
   const shippingCost = shippingCosts[selectedShipping];
   const total = subtotal + shippingCost;
 
@@ -69,6 +71,7 @@ const Checkout = () => {
   };
 
   const handlePlaceOrder = async () => {
+    if (isPreparingOrder) return;
     if (!user) {
       navigate("/auth", { state: { from: "/checkout", isLogin: false } });
       return;
@@ -79,32 +82,62 @@ const Checkout = () => {
       return;
     }
 
-    const imageUrls = await Promise.all(cart.map(async item => {
-      const id = item.productId || item._id || item.id;
-      let image = '';
-      try {
-        if (id) {
-          const response = await fetch(`${API_BASE_URL}/products/${id}`);
-          if (response.ok) {
-            const product = await response.json();
-            image = product.image || product.images?.[0] || '';
-          }
-        }
-        image ||= item.image || item.img || '';
-      } catch {
-        image = item.image || item.img || '';
+    setIsPreparingOrder(true);
+    try {
+      const orderResponse = await fetch(`${API_BASE_URL}/orders/whatsapp-checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userEmail: user.email,
+          shippingInfo,
+          shippingMethod: selectedShipping,
+          paymentMethod: selectedPayment,
+          items: cart.map(item => ({
+            productId: item.productId || item._id || item.id,
+            quantity: Number(item.qty),
+            size: item.size || '',
+            supplierProductId: item.supplierProductId || '',
+            name: item.name || '',
+            price: Number(item.unitPrice || item.price),
+            image: item.img || item.image || '',
+          })),
+        }),
+      });
+      const orderResult = await orderResponse.json().catch(() => ({}));
+      if (!orderResponse.ok) {
+        throw new Error(orderResult.message || 'Could not place the order. Please try again.');
       }
-      if (!image) return '';
-      if (image.startsWith('http')) return image;
-      const publicApiBase = /localhost|127\.0\.0\.1/.test(API_BASE_URL)
-        ? 'https://eveseraclothing.com/api'
-        : API_BASE_URL;
-      return `${publicApiBase}${image.startsWith('/') ? image : `/${image}`}`;
-    }));
 
-    const message = getWhatsAppOrderMessage(imageUrls);
-    // Open the original WhatsApp order text directly.
-    window.location.assign(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`);
+      const imageUrls = await Promise.all(cart.map(async item => {
+        const id = item.productId || item._id || item.id;
+        let image = '';
+        try {
+          if (id) {
+            const response = await fetch(`${API_BASE_URL}/products/${id}`);
+            if (response.ok) {
+              const product = await response.json();
+              image = product.image || product.images?.[0] || '';
+            }
+          }
+          image ||= item.image || item.img || '';
+        } catch {
+          image = item.image || item.img || '';
+        }
+        if (!image) return '';
+        if (image.startsWith('http')) return image;
+        const publicApiBase = /localhost|127\.0\.0\.1/.test(API_BASE_URL)
+          ? 'https://eveseraclothing.com/api'
+          : API_BASE_URL;
+        return `${publicApiBase}${image.startsWith('/') ? image : `/${image}`}`;
+      }));
+
+      const message = getWhatsAppOrderMessage(imageUrls);
+      // Stock is decremented and the order recorded before opening WhatsApp.
+      window.location.assign(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`);
+    } catch (err) {
+      setCheckoutAlert(err.message || 'Could not place the order. Please try again.');
+      setIsPreparingOrder(false);
+    }
   };
 
   return (
@@ -200,36 +233,9 @@ const Checkout = () => {
                   <div className="method-details">
                     <span className="method-title">Standard Shipping <span className="method-time">5-7 business days</span></span>
                   </div>
-                  <span className="method-price free">FREE</span>
+                  <span className="method-price">₹50.00</span>
                 </label>
 
-                <label className={`method-option ${selectedShipping === 'express' ? 'active' : ''}`}>
-                  <input
-                    type="radio"
-                    name="shipping"
-                    onChange={() => setSelectedShipping('express')}
-                    checked={selectedShipping === 'express'}
-                  />
-                  <span className="custom-radio"></span>
-                  <div className="method-details">
-                    <span className="method-title">Express Shipping <span className="method-time">2-3 business days</span></span>
-                  </div>
-                  <span className="method-price">₹9.99</span>
-                </label>
-
-                <label className={`method-option ${selectedShipping === 'overnight' ? 'active' : ''}`}>
-                  <input
-                    type="radio"
-                    name="shipping"
-                    onChange={() => setSelectedShipping('overnight')}
-                    checked={selectedShipping === 'overnight'}
-                  />
-                  <span className="custom-radio"></span>
-                  <div className="method-details">
-                    <span className="method-title">Overnight Shipping <span className="method-time">Next business day</span></span>
-                  </div>
-                  <span className="method-price">₹24.99</span>
-                </label>
               </div>
             </section>
 
@@ -388,14 +394,30 @@ const Checkout = () => {
                 </div>
               </div>
 
-              <button className="place-order-btn" onClick={handlePlaceOrder}>
+              <button className="place-order-btn" onClick={handlePlaceOrder} disabled={isPreparingOrder}>
                 <Lock size={16} />
-                Continue on WhatsApp
+                {isPreparingOrder ? 'Preparing order...' : 'Continue on WhatsApp'}
               </button>
             </div>
           </aside>
         </div>
       </div>
+      {checkoutAlert && (
+        <div className="checkout-alert-backdrop" onClick={() => setCheckoutAlert('')}>
+          <div
+            className="checkout-alert-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="checkout-alert-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="checkout-alert-icon" aria-hidden="true">!</div>
+            <h2 id="checkout-alert-title">Stock update</h2>
+            <p>{checkoutAlert}</p>
+            <button type="button" onClick={() => setCheckoutAlert('')}>Got it</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

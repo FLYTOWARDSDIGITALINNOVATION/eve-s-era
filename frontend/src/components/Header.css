@@ -132,6 +132,23 @@
   transition: transform 220ms ease, box-shadow 220ms ease;
 }
 
+.header-logo-mark {
+  width: 66px;
+  height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  background: transparent;
+}
+
+.header-logo-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .logo-brand:hover .logo-mark {
   transform: scale(1.06);
   box-shadow: 0 5px 16px rgba(111, 35, 66, 0.2) !important;
@@ -327,6 +344,18 @@
   text-overflow: ellipsis;
 }
 
+.auth-header-btn.header-welcome {
+  background: #292520;
+  border-color: #292520;
+  color: #fff;
+}
+
+.auth-header-btn.header-welcome:hover {
+  background: #c48b9f;
+  border-color: #c48b9f;
+  color: #fff;
+}
+
 .auth-header-btn {
   padding: 8px 18px;
   border-radius: var(--border-radius);
@@ -352,17 +381,30 @@
   box-shadow: 0 4px 12px rgba(196, 139, 159, 0.15);
 }
 
+.header-auth-group .login-btn-subtle {
+  background: #292520;
+  border-color: #292520;
+  color: #fff;
+}
+
+.header-auth-group .login-btn-subtle:hover {
+  background: #c48b9f;
+  border-color: #c48b9f;
+  color: #fff;
+}
+
 .signup-btn-primary {
-  background: linear-gradient(135deg, var(--secondary-pink), var(--accent-color));
+  background: #292520;
   color: var(--white);
-  border: 1.5px solid transparent;
+  border: 1.5px solid #292520;
   box-shadow: var(--shadow-sm);
 }
 
 .signup-btn-primary:hover {
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
-  background: linear-gradient(135deg, var(--accent-color), var(--dark-pink));
+  background: #c48b9f;
+  border-color: #c48b9f;
 }
 
 .login-nav-btn {

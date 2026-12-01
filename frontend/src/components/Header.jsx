@@ -14,7 +14,7 @@ import {
 import "./Header.css";
 import { useWishlist } from "../context/WishlistContext";
 import { useCart } from "../context/CartContext";
-import logo from "../assets/logo1.png";
+const logo = "/header%20Logo.png";
 
 const Header = ({ onSearch }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -53,9 +53,9 @@ const Header = ({ onSearch }) => {
     <header className="sh-header">
       {/* Main Luxury Nav */}
       <div className="main-nav container">
-        <Link to="/home" className="logo-brand" style={{ marginLeft: '-15px' }}>
-          <div className="logo-mark" style={{ height: '75px', width: '75px', borderRadius: '50%', backgroundColor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
-            <img src={logo} alt="Eve's Era Logo" style={{ maxHeight: '70%', maxWidth: '70%', objectFit: 'contain' }} />
+        <Link to="/home" className="logo-brand" style={{ marginLeft: '10px' }}>
+          <div className="logo-mark header-logo-mark">
+            <img src={logo} alt="Eve's Era Logo" />
           </div>
         </Link>
 
