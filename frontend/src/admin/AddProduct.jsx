@@ -19,6 +19,7 @@ const AddProduct = () => {
     sizes: "XS, S, M, L, XL, XXL, XXXL, 4XL, 5XL",
     colors: "",
     stock: "",
+    sizeStocks: {},
   });
 
   // Multi-image state: array of { file, preview }
@@ -34,6 +35,22 @@ const AddProduct = () => {
   const adminEmail = "admin@gmail.com";
   const navigate = useNavigate();
   const isSareeCategory = form.category.trim().toLowerCase() === "saree";
+  const selectedSizes = (Array.isArray(form.sizes) ? form.sizes : String(form.sizes || "").split(","))
+    .map((size) => String(size).trim()).filter(Boolean);
+  const updateSizes = (value) => {
+    const sizes = (Array.isArray(value) ? value : String(value || "").split(","))
+      .map((size) => String(size).trim()).filter(Boolean);
+    setForm((current) => ({
+      ...current,
+      sizes: sizes.join(", "),
+      sizeStocks: Object.fromEntries(sizes.map((size) => [size, current.sizeStocks?.[size] ?? ""])),
+      stock: String(sizes.reduce((sum, size) => sum + (Number(current.sizeStocks?.[size]) || 0), 0)),
+    }));
+  };
+  const updateSizeStock = (size, value) => setForm((current) => {
+    const sizeStocks = { ...current.sizeStocks, [size]: value };
+    return { ...current, sizeStocks, stock: String(selectedSizes.reduce((sum, itemSize) => sum + (Number(sizeStocks[itemSize]) || 0), 0)) };
+  });
 
   useEffect(() => {
     fetch(`${API_BASE_URL}/categories`)
@@ -112,6 +129,7 @@ const AddProduct = () => {
     formData.append("sizes", form.sizes);     // may be empty string — that's fine
     formData.append("colors", form.colors);
     formData.append("stock", form.stock);
+    formData.append("sizeStocks", JSON.stringify(form.sizeStocks));
     formData.append("email", adminEmail);
 
     // Append all selected images
@@ -253,9 +271,22 @@ const AddProduct = () => {
               </label>
               <AdminSizeSelector
                 value={form.sizes}
-                onChange={(val) => setForm({ ...form, sizes: val })}
+                onChange={updateSizes}
               />
             </div>}
+
+            {!isSareeCategory && selectedSizes.length > 0 && (
+              <div className="input-group-field size-stock-fields">
+                <label>Size-wise Stock Quantity</label>
+                <span className="optional-label">Enter the available quantity for each size.</span>
+                {selectedSizes.map((size) => (
+                  <div className="form-row-double" key={size}>
+                    <label>{size} Stock Quantity</label>
+                    <input className="pink-admin-input" type="number" min="0" step="1" placeholder="0" value={form.sizeStocks[size] ?? ""} onChange={(event) => updateSizeStock(size, event.target.value)} />
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="form-row-double">
               <div className="input-group-field">
@@ -269,16 +300,8 @@ const AddProduct = () => {
                 <span className="optional-label">Enter one or more colours, separated by commas.</span>
               </div>
               <div className="input-group-field">
-                <label>Stock Quantity</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="0"
-                  value={form.stock}
-                  onChange={(e) => handleInputChange("stock", e.target.value)}
-                  className="pink-admin-input"
-                />
+                <label>Stock Quantity{!isSareeCategory && selectedSizes.length > 0 ? " (Total)" : ""}</label>
+                <input type="number" min="0" step="1" placeholder="0" value={form.stock} onChange={(e) => handleInputChange("stock", e.target.value)} readOnly={!isSareeCategory && selectedSizes.length > 0} className="pink-admin-input" />
               </div>
             </div>
 

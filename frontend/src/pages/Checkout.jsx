@@ -1,14 +1,24 @@
 import API_BASE_URL from '../api';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useCart } from "../context/CartContext";
 import { ChevronLeft, Lock } from 'lucide-react';
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import './Checkout.css';
 
 const Checkout = () => {
-  const { cart } = useCart();
+  const { cart, addToCart } = useCart();
+  const location = useLocation();
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem("user"));
+  const [isOrderRecorded, setIsOrderRecorded] = useState(false);
+  const buyNowSyncStarted = useRef(false);
+  const buyNowItem = location.state?.buyNowItem;
+  const hasBuyNowItem = buyNowItem && cart.some((item) =>
+    String(item.productId || item._id || item.id) === String(buyNowItem.productId || buyNowItem._id || buyNowItem.id) &&
+    String(item.supplierProductId || "") === String(buyNowItem.supplierProductId || "") &&
+    String(item.size || "") === String(buyNowItem.size || "")
+  );
+  const checkoutCart = !isOrderRecorded && buyNowItem && !hasBuyNowItem ? [...cart, buyNowItem] : cart;
 
   // 🔒 Guard: redirect to login if not authenticated
   useEffect(() => {
@@ -16,6 +26,13 @@ const Checkout = () => {
       navigate("/auth", { state: { from: "/checkout", isLogin: false } });
     }
   }, []);
+
+  useEffect(() => {
+    if (!isOrderRecorded && buyNowItem && !hasBuyNowItem && !buyNowSyncStarted.current) {
+      buyNowSyncStarted.current = true;
+      addToCart(buyNowItem);
+    }
+  }, [addToCart, buyNowItem, hasBuyNowItem, isOrderRecorded]);
 
   // State for selection logic
   const [selectedShipping, setSelectedShipping] = useState('standard');
@@ -38,16 +55,16 @@ const Checkout = () => {
   };
 
   // Calculations
-  const subtotal = cart.reduce((acc, item) => acc + item.price * item.qty, 0);
+  const subtotal = checkoutCart.reduce((acc, item) => acc + Number(item.price) * Number(item.qty), 0);
   const shippingCosts = { standard: 50 };
   const shippingCost = shippingCosts[selectedShipping];
   const total = subtotal + shippingCost;
 
   // Customer Care number from the site's footer, in WhatsApp international format.
-  const whatsappNumber = '9163742 26455';
+  const whatsappNumber = '916374226455';
 
   const getWhatsAppOrderMessage = (imageUrls = []) => {
-    const items = cart.map(item =>
+    const items = checkoutCart.map(item =>
       `• ${item.name}${item.size ? ` (Size: ${item.size})` : ''} × ${item.qty} — ₹${(item.price * item.qty).toFixed(2)}`
     ).join('\n');
     const message = [
@@ -72,12 +89,22 @@ const Checkout = () => {
 
   const handlePlaceOrder = async () => {
     if (isPreparingOrder) return;
+    if (buyNowItem && !hasBuyNowItem) return;
     if (!user) {
       navigate("/auth", { state: { from: "/checkout", isLogin: false } });
       return;
     }
 
-    if (!shippingInfo.firstName || !shippingInfo.address || !shippingInfo.phone) {
+    if (!checkoutCart.length) {
+      setCheckoutAlert('Your cart is empty. Add an item before placing your order.');
+      return;
+    }
+    if (!user?.email) {
+      setCheckoutAlert('Please sign in again before placing your order.');
+      navigate("/auth", { state: { from: "/checkout", isLogin: true } });
+      return;
+    }
+    if (!shippingInfo.firstName.trim() || !shippingInfo.address.trim() || !shippingInfo.phone.trim()) {
       alert("Please fill in your name, phone number and address");
       return;
     }
@@ -88,11 +115,11 @@ const Checkout = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userEmail: user.email,
+          userEmail: user.email.trim(),
           shippingInfo,
           shippingMethod: selectedShipping,
           paymentMethod: selectedPayment,
-          items: cart.map(item => ({
+          items: checkoutCart.map(item => ({
             productId: item.productId || item._id || item.id,
             quantity: Number(item.qty),
             size: item.size || '',
@@ -107,8 +134,9 @@ const Checkout = () => {
       if (!orderResponse.ok) {
         throw new Error(orderResult.message || 'Could not place the order. Please try again.');
       }
+      setIsOrderRecorded(true);
 
-      const imageUrls = await Promise.all(cart.map(async item => {
+      const imageUrls = await Promise.all(checkoutCart.map(async item => {
         const id = item.productId || item._id || item.id;
         let image = '';
         try {
@@ -133,7 +161,9 @@ const Checkout = () => {
 
       const message = getWhatsAppOrderMessage(imageUrls);
       // Stock is decremented and the order recorded before opening WhatsApp.
-      window.location.assign(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`);
+      const encodedMessage = encodeURIComponent(message);
+      const whatsappUrl = `whatsapp://send?phone=${whatsappNumber}&text=${encodedMessage}`;
+      window.location.assign(whatsappUrl);
     } catch (err) {
       setCheckoutAlert(err.message || 'Could not place the order. Please try again.');
       setIsPreparingOrder(false);
@@ -350,7 +380,7 @@ const Checkout = () => {
               <h3>Order Summary</h3>
 
               <div className="itemized-list">
-                {cart.map(item => (
+                {checkoutCart.map(item => (
                   <div
                     key={item._id || `${item.productId || item.id || item.name}-${item.size || "default"}`}
                     className="summary-product"
@@ -394,9 +424,9 @@ const Checkout = () => {
                 </div>
               </div>
 
-              <button className="place-order-btn" onClick={handlePlaceOrder} disabled={isPreparingOrder}>
+              <button className="place-order-btn" onClick={handlePlaceOrder} disabled={isPreparingOrder || Boolean(buyNowItem && !hasBuyNowItem)}>
                 <Lock size={16} />
-                {isPreparingOrder ? 'Preparing order...' : 'Continue on WhatsApp'}
+                {isPreparingOrder ? 'Preparing order...' : buyNowItem && !hasBuyNowItem ? 'Adding item...' : 'Continue on WhatsApp'}
               </button>
             </div>
           </aside>
@@ -423,5 +453,3 @@ const Checkout = () => {
 };
 
 export default Checkout;
-
-

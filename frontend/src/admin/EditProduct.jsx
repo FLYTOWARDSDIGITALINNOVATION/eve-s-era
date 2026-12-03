@@ -21,6 +21,7 @@ const EditProduct = () => {
     sizes: "",
     colors: "",
     stock: "",
+    sizeStocks: {},
     supplierName: ""
   });
   const [images, setImages] = useState([]);
@@ -36,6 +37,22 @@ const EditProduct = () => {
 
   const adminEmail = "admin@gmail.com";
   const isSareeCategory = form.category.trim().toLowerCase() === "saree";
+  const selectedSizes = (Array.isArray(form.sizes) ? form.sizes : String(form.sizes || "").split(","))
+    .map((size) => String(size).trim()).filter(Boolean);
+  const updateSizes = (value) => {
+    const sizes = (Array.isArray(value) ? value : String(value || "").split(","))
+      .map((size) => String(size).trim()).filter(Boolean);
+    setForm((current) => ({
+      ...current,
+      sizes: sizes.join(", "),
+      sizeStocks: Object.fromEntries(sizes.map((size) => [size, current.sizeStocks?.[size] ?? ""])),
+      stock: String(sizes.reduce((sum, size) => sum + (Number(current.sizeStocks?.[size]) || 0), 0)),
+    }));
+  };
+  const updateSizeStock = (size, value) => setForm((current) => {
+    const sizeStocks = Object.fromEntries(selectedSizes.map((itemSize) => [itemSize, itemSize === size ? value : (current.sizeStocks?.[itemSize] ?? "")]));
+    return { ...current, sizeStocks, stock: String(selectedSizes.reduce((sum, itemSize) => sum + (Number(sizeStocks[itemSize]) || 0), 0)) };
+  });
 
   useEffect(() => {
     // Fetch categories
@@ -58,6 +75,13 @@ const EditProduct = () => {
           parsedSizes = data.sizes.split(",");
         }
         const cleanSizes = parsedSizes.map(s => String(s).trim()).filter(Boolean);
+        const sizeStocks = Array.isArray(data.sizeStocks)
+          ? Object.fromEntries(data.sizeStocks.map(({ size, stock }) => [size, Number(stock) > 0 ? String(stock) : ""]))
+          : Object.fromEntries(Object.entries(data.sizeStocks || {}).map(([size, stock]) => [size, Number(stock) > 0 ? String(stock) : ""]));
+        const legacyStock = Math.max(0, Math.floor(Number(data.stock) || 0));
+        const migratedSizeStocks = Object.keys(sizeStocks).length === 0 && cleanSizes.length > 0 && legacyStock > 0
+          ? Object.fromEntries(cleanSizes.map((size, index) => [size, String(Math.floor(legacyStock / cleanSizes.length) + (index < legacyStock % cleanSizes.length ? 1 : 0))]))
+          : sizeStocks;
 
         setForm({
           name: data.name || "",
@@ -71,6 +95,7 @@ const EditProduct = () => {
             : cleanSizes.length > 0 ? cleanSizes.join(", ") : "S, M, L, XL, XXL",
           colors: Array.isArray(data.colors) ? data.colors.join(", ") : (data.colors || "Pink, Rose, Dusty Mauve"),
           stock: data.stock !== undefined ? String(data.stock) : "0",
+          sizeStocks: migratedSizeStocks,
           supplierName: data.supplierName || ""
         });
         setCurrentImages(data.images || (data.image ? [data.image] : []));
@@ -211,6 +236,7 @@ const EditProduct = () => {
     formData.append("sizes", form.sizes);
     formData.append("colors", form.colors);
     formData.append("stock", form.stock);
+    formData.append("sizeStocks", JSON.stringify(form.sizeStocks));
     formData.append("supplierName", form.supplierName);
     formData.append("email", adminEmail);
     
@@ -371,9 +397,23 @@ const EditProduct = () => {
               <label>Available Sizes</label>
               <AdminSizeSelector
                 value={form.sizes}
-                onChange={(val) => setForm({ ...form, sizes: val })}
+                onChange={updateSizes}
               />
             </div>}
+
+            {!isSareeCategory && selectedSizes.length > 0 && (
+              <div className="input-group-field size-stock-fields">
+                <label>Size-wise Stock Quantity</label>
+                <span className="optional-label">Enter the available quantity for each size.</span>
+                {Object.keys(form.sizeStocks).length === 0 && Number(form.stock) > 0 && <span className="optional-label">This product has an existing total stock without size breakdown. Enter each size quantity to split it.</span>}
+                {selectedSizes.map((size) => (
+                  <div className="form-row-double" key={size}>
+                    <label>{size} Stock Quantity</label>
+                    <input className="pink-admin-input" type="number" min="0" step="1" placeholder="0" value={form.sizeStocks[size] ?? ""} onChange={(event) => updateSizeStock(size, event.target.value)} />
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="form-row-double">
 
@@ -390,12 +430,13 @@ const EditProduct = () => {
 
             <div className="form-row-double">
               <div className="input-group-field">
-                <label>Inventory Stock count</label>
+                <label>Stock Quantity{!isSareeCategory && selectedSizes.length > 0 ? " (Total)" : ""}</label>
                 <input
                   type="number"
                   placeholder="10"
                   value={form.stock}
                   onChange={(e) => setForm({ ...form, stock: e.target.value })}
+                  readOnly={!isSareeCategory && selectedSizes.length > 0}
                   className="pink-admin-input"
                 />
               </div>

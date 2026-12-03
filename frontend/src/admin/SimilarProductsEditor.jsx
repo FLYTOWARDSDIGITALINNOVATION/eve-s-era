@@ -4,7 +4,7 @@ import { compressImageFile } from "../utils/imageCompressor";
 import API_BASE_URL from "../api";
 import AdminSizeSelector from "../components/AdminSizeSelector";
 
-const emptyDraft = () => ({ name: "", price: "", category: "", description: "", sizes: "", colors: "", stock: "", materials: "", image: "", file: null, preview: "" });
+const emptyDraft = () => ({ name: "", price: "", category: "", description: "", sizes: "", sizeStocks: {}, colors: "", stock: "", materials: "", image: "", file: null, preview: "" });
 
 const SimilarProductsEditor = ({ entries, onChange, categories = [] }) => {
   const [draft, setDraft] = useState(emptyDraft());
@@ -38,7 +38,15 @@ const SimilarProductsEditor = ({ entries, onChange, categories = [] }) => {
     if (!draft.description.trim()) return alert("Please enter the supplier product description.");
 
     const next = [...entries];
-    const entry = { ...draft, price: Number(draft.price), stock: draft.stock === "" ? "" : Number(draft.stock) };
+    const selectedSizes = String(draft.sizes || "").split(",").map((size) => size.trim()).filter(Boolean);
+    const hasSizeStockInput = Object.keys(draft.sizeStocks || {}).length > 0;
+    const sizeStocks = hasSizeStockInput
+      ? Object.fromEntries(selectedSizes.map((size) => [size, Math.max(0, Math.floor(Number(draft.sizeStocks?.[size]) || 0))]))
+      : {};
+    const totalStock = selectedSizes.length && hasSizeStockInput
+      ? Object.values(sizeStocks).reduce((sum, stock) => sum + stock, 0)
+      : draft.stock === "" ? "" : Number(draft.stock);
+    const entry = { ...draft, sizeStocks, price: Number(draft.price), stock: totalStock };
     if (editingIndex === null) next.push(entry);
     else next[editingIndex] = entry;
     onChange(next);
@@ -72,7 +80,16 @@ const SimilarProductsEditor = ({ entries, onChange, categories = [] }) => {
 
   const editEntry = (index) => {
     const entry = entries[index];
-    setDraft({ ...entry, price: String(entry.price ?? ""), preview: entry.preview || (entry.image ? `${API_BASE_URL}${entry.image}` : "") });
+    const sizeStocks = Array.isArray(entry.sizeStocks)
+      ? Object.fromEntries(entry.sizeStocks.map(({ size, stock }) => [size, Number(stock) > 0 ? String(stock) : ""]))
+      : Object.fromEntries(Object.entries(entry.sizeStocks || {}).map(([size, stock]) => [size, Number(stock) > 0 ? String(stock) : ""]));
+    const selectedSizes = String(entry.sizes || "").split(",").map((size) => size.trim()).filter(Boolean);
+    const hasSizeBreakdown = Object.keys(sizeStocks).length > 0;
+    const legacyStock = Math.max(0, Math.floor(Number(entry.stock) || 0));
+    const migratedSizeStocks = !hasSizeBreakdown && selectedSizes.length > 0 && legacyStock > 0
+      ? Object.fromEntries(selectedSizes.map((size, sizeIndex) => [size, String(Math.floor(legacyStock / selectedSizes.length) + (sizeIndex < legacyStock % selectedSizes.length ? 1 : 0))]))
+      : sizeStocks;
+    setDraft({ ...entry, sizeStocks: migratedSizeStocks, price: String(entry.price ?? ""), preview: entry.preview || (entry.image ? `${API_BASE_URL}${entry.image}` : "") });
     setEditingIndex(index);
     setIsAdding(true);
   };
@@ -172,8 +189,10 @@ const SimilarProductsEditor = ({ entries, onChange, categories = [] }) => {
             {selectedEntry.materials && <span>Material: {selectedEntry.materials}</span>}
             {selectedEntry.description && <p>{selectedEntry.description}</p>}
             {(selectedEntry.sizes || selectedEntry.colors || selectedEntry.stock !== undefined) && (
-              <span>{[selectedEntry.sizes && `Sizes: ${selectedEntry.sizes}`, selectedEntry.colors && `Colour: ${selectedEntry.colors}`, selectedEntry.stock !== undefined && selectedEntry.stock !== "" && `Stock: ${selectedEntry.stock}`].filter(Boolean).join(" · ")}</span>
+              <span>{[selectedEntry.sizes && `Sizes: ${selectedEntry.sizes}`, selectedEntry.colors && `Colour: ${selectedEntry.colors}`, selectedEntry.stock !== undefined && selectedEntry.stock !== "" && `Total stock: ${selectedEntry.stock}`].filter(Boolean).join(" · ")}</span>
             )}
+            {Array.isArray(selectedEntry.sizeStocks) && selectedEntry.sizeStocks.length > 0 && <span>{selectedEntry.sizeStocks.map(({ size, stock }) => `${size}: ${stock}`).join(" · ")}</span>}
+            {!Array.isArray(selectedEntry.sizeStocks) && Object.keys(selectedEntry.sizeStocks || {}).length > 0 && <span>{Object.entries(selectedEntry.sizeStocks).map(([size, stock]) => `${size}: ${stock}`).join(" · ")}</span>}
             <div className="supplier-product-actions">
               <button type="button" onClick={() => editEntry(selectedIndex)}>Edit</button>
               <button type="button" onClick={() => galleryInputRef.current?.click()}><FaCloudUploadAlt /> Add Image</button>
@@ -228,13 +247,38 @@ const SimilarProductsEditor = ({ entries, onChange, categories = [] }) => {
                   <div className="input-group-field">
                     <AdminSizeSelector
                       value={draft.sizes || ""}
-                      onChange={(sizes) => setDraft((current) => ({ ...current, sizes }))}
+                      onChange={(sizes) => {
+                        const selectedSizes = String(sizes || "").split(",").map((size) => size.trim()).filter(Boolean);
+                        setDraft((current) => ({
+                          ...current,
+                          sizes,
+                          sizeStocks: Object.fromEntries(selectedSizes.map((size) => [size, current.sizeStocks?.[size] ?? ""])),
+                          stock: String(selectedSizes.reduce((sum, size) => sum + (Number(current.sizeStocks?.[size]) || 0), 0)),
+                        }));
+                      }}
                     />
+                  </div>
+                )}
+                {!isSareeCategory && String(draft.sizes || "").split(",").map((size) => size.trim()).filter(Boolean).length > 0 && (
+                  <div className="input-group-field">
+                    <label>Size-wise Stock Quantity</label>
+                    <span className="optional-label">Enter the available quantity for each size.</span>
+                    {editingIndex !== null && Object.keys(draft.sizeStocks || {}).length === 0 && Number(draft.stock) > 0 && <span className="optional-label">This supplier product has an existing total stock without size breakdown. Enter each size quantity to split it.</span>}
+                    {String(draft.sizes || "").split(",").map((size) => size.trim()).filter(Boolean).map((size) => (
+                      <div className="similar-product-fields-row" key={size}>
+                        <label>{size} Stock Quantity</label>
+                        <input className="pink-admin-input" type="number" min="0" step="1" placeholder="0" value={draft.sizeStocks?.[size] ?? ""} onChange={(event) => setDraft((current) => {
+                          const selectedSizes = String(current.sizes || "").split(",").map((itemSize) => itemSize.trim()).filter(Boolean);
+                          const sizeStocks = Object.fromEntries(selectedSizes.map((itemSize) => [itemSize, itemSize === size ? event.target.value : (current.sizeStocks?.[itemSize] ?? "")]));
+                          return { ...current, sizeStocks, stock: String(selectedSizes.reduce((sum, itemSize) => sum + (Number(sizeStocks[itemSize]) || 0), 0)) };
+                        })} />
+                      </div>
+                    ))}
                   </div>
                 )}
                 <div className="similar-product-fields-row">
                   <input className="pink-admin-input" placeholder="Colour" value={draft.colors || ""} onChange={(e) => setDraft({ ...draft, colors: e.target.value })} />
-                  <input className="pink-admin-input" type="number" min="0" step="1" placeholder="Stock quantity" value={draft.stock ?? ""} onChange={(e) => setDraft({ ...draft, stock: e.target.value })} />
+                  <input className="pink-admin-input" type="number" min="0" step="1" placeholder="Total stock" value={draft.stock ?? ""} readOnly={!isSareeCategory && String(draft.sizes || "").trim()} onChange={(e) => setDraft({ ...draft, stock: e.target.value })} />
                 </div>
                 <input className="pink-admin-input" placeholder="Material composition" value={draft.materials || ""} onChange={(e) => setDraft({ ...draft, materials: e.target.value })} />
                 <textarea className="pink-admin-textarea" rows={3} placeholder="Product description" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />

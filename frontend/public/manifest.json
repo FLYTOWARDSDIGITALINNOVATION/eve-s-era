@@ -3,14 +3,9 @@
   "name": "Eve's Era",
   "icons": [
     {
-      "src": "logo1.png",
-      "sizes": "302x363",
+      "src": "brand-icon.png",
+      "sizes": "512x512",
       "type": "image/png"
-    },
-    {
-      "src": "logo1.png",
-      "type": "image/png",
-      "sizes": "302x363"
     }
   ],
   "start_url": ".",

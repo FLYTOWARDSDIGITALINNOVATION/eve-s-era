@@ -52,11 +52,31 @@ const CartPage = () => {
         );
     if (item.supplierProductId || supplierProduct) {
       if (!supplierProduct) return 0;
+      const supplierSizes = Array.isArray(supplierProduct.sizes) ? supplierProduct.sizes : String(supplierProduct.sizes || "").split(",");
+      const supplierSizeStocks = supplierProduct.sizeStocks?.length
+        ? supplierProduct.sizeStocks
+        : supplierSizes.map((size, index) => {
+            const total = Math.max(0, Number(supplierProduct.stock) || 0);
+            return { size: String(size).trim(), stock: Math.floor(total / supplierSizes.length) + (index < total % supplierSizes.length ? 1 : 0) };
+          });
+      const supplierSizeStock = supplierSizeStocks.find((entry) => String(entry.size).toLowerCase() === String(item.size || "").toLowerCase());
+      if (supplierSizeStock) return Math.max(0, Number(supplierSizeStock.stock) || 0);
+      if (item.size && (supplierProduct.sizeStocks || []).length > 0) return 0;
       const supplierStock = supplierProduct.stock;
       return supplierStock === "" || supplierStock == null
         ? Math.max(0, Number(product.stock) || 0)
         : Math.max(0, Number(supplierStock) || 0);
     }
+    const sizes = Array.isArray(product.sizes) ? product.sizes : String(product.sizes || "").split(",");
+    const sizeStocks = product.sizeStocks?.length
+      ? product.sizeStocks
+      : sizes.map((size, index) => {
+          const total = Math.max(0, Number(product.stock) || 0);
+          return { size: String(size).trim(), stock: Math.floor(total / sizes.length) + (index < total % sizes.length ? 1 : 0) };
+        });
+    const sizeStock = sizeStocks.find((entry) => String(entry.size).toLowerCase() === String(item.size || "").toLowerCase());
+    if (sizeStock) return Math.max(0, Number(sizeStock.stock) || 0);
+    if (item.size && (product.sizeStocks || []).length > 0) return 0;
     return Math.max(0, Number(product.stock) || 0);
   };
 

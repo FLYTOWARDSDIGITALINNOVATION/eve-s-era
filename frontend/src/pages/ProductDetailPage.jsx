@@ -8,6 +8,19 @@ import { useCart } from "../context/CartContext";
 import { trackEvent } from "../utils/metaPixel";
 import "./ProductDetailPage.css";
 
+const getSizeStockAllocation = (item, fallbackStock) => {
+  const savedStocks = Array.isArray(item?.sizeStocks) ? item.sizeStocks : [];
+  if (savedStocks.length) return savedStocks;
+  const sizes = (Array.isArray(item?.sizes) ? item.sizes : String(item?.sizes || "").split(","))
+    .map((size) => String(size).trim()).filter(Boolean);
+  const total = Math.max(0, Math.floor(Number(item?.stock ?? fallbackStock) || 0));
+  if (!sizes.length || total === 0) return [];
+  return sizes.map((size, index) => ({
+    size,
+    stock: Math.floor(total / sizes.length) + (index < total % sizes.length ? 1 : 0),
+  }));
+};
+
 const ProductDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -77,6 +90,19 @@ const ProductDetailPage = () => {
         setLoading(false);
       });
   }, [id]);
+
+  useEffect(() => {
+    if (!product) return;
+    const supplier = selectedSupplierIndex === null ? null : product.similarProducts?.[selectedSupplierIndex];
+    const sizeStocks = getSizeStockAllocation(supplier || product, product.stock);
+    const sizeStock = sizeStocks.find((entry) => String(entry.size).toLowerCase() === selectedSize.toLowerCase());
+    const stock = selectedSize && sizeStocks.length
+      ? sizeStock?.stock ?? 0
+      : supplier?.stock === "" || supplier?.stock == null
+        ? product.stock
+        : supplier.stock;
+    if (Number(stock) > 0) setQuantity((currentQuantity) => Math.min(currentQuantity, Number(stock)));
+  }, [product, selectedSize, selectedSupplierIndex]);
 
   useEffect(() => {
     if (!product || lastViewedProductId.current === id) return;
@@ -150,42 +176,43 @@ const ProductDetailPage = () => {
   };
 
   const handleAddToCart = () => {
-    if (product && quantity <= availableStock && availableStock > 0) {
+    if (product && cappedQuantity <= availableStock && availableStock > 0) {
       addToCart({
         ...displayProduct,
         _id: product._id,
         productId: product._id,
         parentProductId: product._id,
         supplierProductId: selectedSupplierProduct?._id || "",
-        stock: selectedSupplierProduct ? availableStock : product.stock,
+        stock: availableStock,
         image: displayImage,
-        qty: quantity,
+        qty: cappedQuantity,
         size: selectedSize,
       });
       trackEvent("AddToCart", {
         content_name: displayProduct.name,
         content_ids: [String(product._id ?? id)],
         content_type: "product",
-        value: Number(displayProduct.price) * quantity,
+        value: Number(displayProduct.price) * cappedQuantity,
         currency: "INR",
       });
     }
   };
 
-  const handleBuyNow = () => {
-    if (product && quantity <= availableStock && availableStock > 0) {
-      addToCart({
+  const handleBuyNow = async () => {
+    if (product && cappedQuantity <= availableStock && availableStock > 0) {
+      const buyNowItem = {
         ...displayProduct,
         _id: product._id,
         productId: product._id,
         parentProductId: product._id,
         supplierProductId: selectedSupplierProduct?._id || "",
-        stock: selectedSupplierProduct ? availableStock : product.stock,
+        stock: availableStock,
         image: displayImage,
-        qty: quantity,
+        qty: cappedQuantity,
         size: selectedSize,
-      });
-      navigate("/checkout");
+      };
+      await addToCart(buyNowItem);
+      navigate("/checkout", { state: { buyNowItem } });
     }
   };
 
@@ -222,13 +249,21 @@ const ProductDetailPage = () => {
     : (Array.isArray(product.similarImages) ? product.similarImages.map((image) => ({ image, name: "Similar Product" })) : []);
   const selectedSupplierProduct = selectedSupplierIndex === null ? null : similarProductEntries[selectedSupplierIndex];
   const displayProduct = selectedSupplierProduct ? { ...product, ...selectedSupplierProduct } : product;
-  const stockValue = Number(
-    selectedSupplierProduct?.stock === "" || selectedSupplierProduct?.stock == null
+  const currentSizeStocks = selectedSupplierProduct
+    ? getSizeStockAllocation(selectedSupplierProduct, product.stock)
+    : getSizeStockAllocation(product, product.stock);
+  const sizeStockEntry = selectedSize
+    ? currentSizeStocks.find((entry) => String(entry.size).toLowerCase() === selectedSize.toLowerCase())
+    : null;
+  const hasSizeStockAllocation = currentSizeStocks.length > 0;
+  const stockValue = Number(selectedSize && hasSizeStockAllocation
+    ? sizeStockEntry?.stock ?? 0
+    : selectedSupplierProduct?.stock === "" || selectedSupplierProduct?.stock == null
       ? product.stock ?? 0
-      : displayProduct.stock
-  );
+      : displayProduct.stock);
   const availableStock = Number.isFinite(stockValue) ? Math.max(0, stockValue) : 0;
   const isOutOfStock = availableStock === 0;
+  const cappedQuantity = availableStock > 0 ? Math.min(quantity, availableStock) : 1;
 
   const isManufactured = product.businessModel === "manufactured";
   const rawSizes = Array.isArray(displayProduct.sizes)
@@ -449,7 +484,13 @@ const ProductDetailPage = () => {
                       key={size}
                       type="button"
                       className={`size-btn ${selectedSize === size ? "active" : ""}`}
-                      onClick={() => setSelectedSize(size)}
+                      onClick={() => {
+                        setSelectedSize(size);
+                        if (hasSizeStockAllocation) {
+                          const nextStock = Number(currentSizeStocks.find((entry) => String(entry.size).toLowerCase() === size.toLowerCase())?.stock) || 0;
+                          if (nextStock > 0) setQuantity((currentQuantity) => Math.min(currentQuantity, nextStock));
+                        }
+                      }}
                     >
                       {size}
                     </button>
@@ -462,9 +503,9 @@ const ProductDetailPage = () => {
             <div className="selection-group">
               <span className="sel-title">Quantity:</span>
               <div className="quantity-control">
-                <button type="button" className="qty-adj-btn" onClick={() => setQuantity(Math.max(1, quantity - 1))} disabled={quantity <= 1}>-</button>
-                <span className="qty-val">{quantity}</span>
-                <button type="button" className="qty-adj-btn" onClick={() => setQuantity(Math.min(availableStock, quantity + 1))} disabled={quantity >= availableStock}>+</button>
+                <button type="button" className="qty-adj-btn" onClick={() => setQuantity(Math.max(1, cappedQuantity - 1))} disabled={cappedQuantity <= 1}>-</button>
+                <span className="qty-val">{cappedQuantity}</span>
+                <button type="button" className="qty-adj-btn" onClick={() => setQuantity(Math.min(availableStock, cappedQuantity + 1))} disabled={cappedQuantity >= availableStock}>+</button>
               </div>
             </div>
 
