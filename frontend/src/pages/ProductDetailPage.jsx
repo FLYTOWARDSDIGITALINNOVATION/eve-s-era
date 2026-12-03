@@ -72,8 +72,7 @@ const ProductDetailPage = () => {
         }
         parsedSizes = parsedSizes
           .map(s => String(s).trim())
-          .filter(Boolean)
-          .filter(s => !["XS", "3XL", "FREE SIZE", "FREESIZE"].includes(s.toUpperCase()));
+          .filter(Boolean);
 
         if (parsedSizes.length > 0) {
           setSelectedSize(parsedSizes[0]);
@@ -271,8 +270,7 @@ const ProductDetailPage = () => {
     : (typeof displayProduct.sizes === "string" ? displayProduct.sizes.split(",") : []);
   const sizes = rawSizes
     .map(s => String(s).trim())
-    .filter(Boolean)
-    .filter(s => !["XS", "3XL", "FREE SIZE", "FREESIZE"].includes(s.toUpperCase()));
+    .filter(Boolean);
   const mainProductImages = product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []);
   const normalizeImagePath = (image) => String(image || "")
     .replace(/^https?:\/\/[^/]+/i, "")

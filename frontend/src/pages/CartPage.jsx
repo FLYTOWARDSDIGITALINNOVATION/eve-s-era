@@ -165,7 +165,7 @@ const CartPage = () => {
                         </div>
                         <button
                           className="delete-btn"
-                          onClick={() => removeFromCart(item.productId, item.supplierProductId || "")}
+                          onClick={() => removeFromCart(item.productId, item.supplierProductId || "", item.size || "")}
                         >
                           <Trash2 size={18} />
                         </button>
@@ -173,11 +173,11 @@ const CartPage = () => {
 
                       <div className="product-footer">
                         <div className="qty-controls">
-                          <button onClick={() => updateQty(item.productId, item.qty - 1, item.supplierProductId || "")} disabled={isOutOfStock}>
+                          <button onClick={() => updateQty(item.productId, item.qty - 1, item.supplierProductId || "", item.size || "")} disabled={isOutOfStock}>
                             -
                           </button>
                           <span>{item.qty}</span>
-                          <button onClick={() => updateQty(item.productId, item.qty + 1, item.supplierProductId || "")} disabled={!stockCheckComplete || stock === undefined || isOutOfStock || item.qty >= stock}>
+                          <button onClick={() => updateQty(item.productId, item.qty + 1, item.supplierProductId || "", item.size || "")} disabled={!stockCheckComplete || stock === undefined || isOutOfStock || item.qty >= stock}>
                             +
                           </button>
                         </div>

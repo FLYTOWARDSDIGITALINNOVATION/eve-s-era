@@ -39,6 +39,46 @@ const Checkout = () => {
   const [selectedPayment, setSelectedPayment] = useState('card');
   const [isPreparingOrder, setIsPreparingOrder] = useState(false);
   const [checkoutAlert, setCheckoutAlert] = useState('');
+  const [liveStockByItem, setLiveStockByItem] = useState({});
+
+  const getCartItemKey = (item) => `${item.productId || item.parentProductId || item._id || item.id}:${item.supplierProductId || ""}:${item.size || ""}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadLiveStock = async () => {
+      const results = await Promise.all(checkoutCart.map(async (item) => {
+        const productId = item.parentProductId || item.productId || item._id || item.id;
+        if (!productId) return [getCartItemKey(item), 0];
+        try {
+          const response = await fetch(`${API_BASE_URL}/products/${productId}`);
+          if (!response.ok) return [getCartItemKey(item), 0];
+          const product = await response.json();
+          const current = item.supplierProductId
+            ? product.similarProducts?.find((entry) => String(entry._id) === String(item.supplierProductId))
+            : product;
+          if (!current) return [getCartItemKey(item), 0];
+          const sizes = (Array.isArray(current.sizes) ? current.sizes : String(current.sizes || "").split(","))
+            .map((size) => String(size).trim()).filter(Boolean);
+          const savedStocks = Array.isArray(current.sizeStocks) ? current.sizeStocks : [];
+          const totalStock = Math.max(0, Math.floor(Number(current.stock ?? product.stock) || 0));
+          const sizeStocks = savedStocks.length ? savedStocks : sizes.map((size, index) => ({
+            size,
+            stock: Math.floor(totalStock / sizes.length) + (index < totalStock % sizes.length ? 1 : 0),
+          }));
+          const sizeStock = sizeStocks.find((entry) => String(entry.size).toLowerCase() === String(item.size || "").toLowerCase());
+          return [getCartItemKey(item), item.size ? Math.max(0, Number(sizeStock?.stock) || 0) : totalStock];
+        } catch {
+          return [getCartItemKey(item), 0];
+        }
+      }));
+      if (!cancelled) setLiveStockByItem(Object.fromEntries(results));
+    };
+    if (checkoutCart.length) loadLiveStock();
+    return () => { cancelled = true; };
+  }, [checkoutCart]);
+
+  const getLiveStock = (item) => liveStockByItem[getCartItemKey(item)] ?? Number(item.stock);
+  const hasOutOfStockItems = checkoutCart.some((item) => getLiveStock(item) <= 0);
 
   // State for shipping information
   const [shippingInfo, setShippingInfo] = useState({
@@ -55,7 +95,7 @@ const Checkout = () => {
   };
 
   // Calculations
-  const subtotal = checkoutCart.reduce((acc, item) => acc + Number(item.price) * Number(item.qty), 0);
+  const subtotal = checkoutCart.reduce((acc, item) => getLiveStock(item) > 0 ? acc + Number(item.price) * Number(item.qty) : acc, 0);
   const shippingCosts = { standard: 50 };
   const shippingCost = shippingCosts[selectedShipping];
   const total = subtotal + shippingCost;
@@ -97,6 +137,10 @@ const Checkout = () => {
 
     if (!checkoutCart.length) {
       setCheckoutAlert('Your cart is empty. Add an item before placing your order.');
+      return;
+    }
+    if (hasOutOfStockItems) {
+      setCheckoutAlert('Remove out of stock items from your cart before placing the order.');
       return;
     }
     if (!user?.email) {
@@ -399,6 +443,7 @@ const Checkout = () => {
                     <div className="sp-details">
                       <p className="sp-name">{item.name}</p>
                       {item.size && <p className="sp-size" style={{ fontSize: '11px', color: '#c48b9f', fontWeight: '600', margin: '2px 0' }}>Size: {item.size}</p>}
+                      {getLiveStock(item) <= 0 && <p style={{ fontSize: '11px', color: '#c62828', fontWeight: '700', margin: '2px 0' }}>Out of stock</p>}
                       <p className="sp-qty">Qty: {item.qty}</p>
                       <p className="sp-price">₹{item.price.toFixed(2)}</p>
                     </div>
