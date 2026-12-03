@@ -83,22 +83,62 @@ const productSchema = new mongoose.Schema({
   description: String,
   image: String,
   images: [String],
+  similarImages: { type: [String], default: [] },
+  similarProducts: [{
+    name: String,
+    price: Number,
+    category: String,
+    description: String,
+    materials: String,
+    sizes: String,
+    sizeStocks: [{ size: String, stock: Number }],
+    colors: String,
+    stock: Number,
+    image: String,
+    images: { type: [String], default: [] },
+  }],
   businessModel: { type: String, enum: ["resell", "manufactured"], default: "resell" },
   materials: { type: String, default: "" },
   sizes: { type: [String], default: ["S", "M", "L", "XL", "XXL"] },
+  sizeStocks: { type: [{ size: String, stock: Number }], default: [] },
   colors: { type: [String], default: ["Pink", "Rose", "Dusty Mauve"] },
-  stock: { type: Number, default: 10 },
+  stock: { type: Number, default: 0 },
   supplierName: { type: String, default: "" },
   averageRating: { type: Number, default: 0 },
   ratingCount: { type: Number, default: 0 },
 });
 const Product = mongoose.model("Product", productSchema);
 
+const normalizeSizeStocks = (value) => {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try { parsed = JSON.parse(parsed); } catch { parsed = {}; }
+  }
+  const entries = Array.isArray(parsed)
+    ? parsed.map(({ size, stock }) => [size, stock])
+    : Object.entries(parsed && typeof parsed === "object" ? parsed : {});
+  return entries
+    .map(([size, stock]) => ({ size: String(size || "").trim(), stock: Math.max(0, Math.floor(Number(stock) || 0)) }))
+    .filter(({ size }) => Boolean(size));
+};
+
+const allocateLegacyStockBySize = (sizes, stock) => {
+  const sizeList = (Array.isArray(sizes) ? sizes.flatMap((size) => String(size).split(",")) : String(sizes || "").split(","))
+    .map((size) => size.trim()).filter(Boolean);
+  const total = Math.max(0, Math.floor(Number(stock) || 0));
+  if (!sizeList.length || total <= 0) return [];
+  return sizeList.map((size, index) => ({
+    size,
+    stock: Math.floor(total / sizeList.length) + (index < total % sizeList.length ? 1 : 0),
+  }));
+};
+
 
 // ORDER
 const orderSchema = new mongoose.Schema({
   productName: String,
   productId: String,
+  supplierProductId: { type: String, default: "" },
   quantity: Number,
   price: Number,
   size: { type: String, default: "" },
@@ -126,9 +166,11 @@ const Order = mongoose.model("Order", orderSchema);
 const cartSchema = new mongoose.Schema({
   userEmail: String,
   productId: String,
+  supplierProductId: { type: String, default: "" },
   name: String,
   unitPrice: Number,
   price: Number,
+  stock: Number,
   img: String,
   size: { type: String, default: "" },
   qty: { type: Number, default: 1 },
@@ -201,7 +243,6 @@ const storage = multer.diskStorage({
 });
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit per image
   fileFilter: (req, file, cb) => {
     if (file.mimetype && file.mimetype.startsWith("image/")) {
       cb(null, true);
@@ -253,27 +294,32 @@ const compressImage = async (filePath) => {
 })();
 
 /* ================= AUTH ================= */
-const verifyAdmin = (req, res, next) => {
+const verifyAdmin = async (req, res, next) => {
   try {
     const token = req.headers.authorization?.split(" ")[1];
     if (token) {
+      let decoded;
       try {
-        const decoded = jwt.verify(token, "SECRET_KEY");
-        if (decoded && decoded.isAdmin) {
-          req.user = decoded;
-          return next();
-        }
+        decoded = jwt.verify(token, "SECRET_KEY");
       } catch (tokenErr) {
-        // Token might be expired
+        return res.status(401).json({ message: "Your session has expired. Please log in again." });
       }
+
+      const account = decoded?.id
+        ? await User.findById(decoded.id).select("name email isAdmin")
+        : null;
+      if (account?.isAdmin) {
+        req.user = { id: account._id, name: account.name, email: account.email, isAdmin: true };
+        return next();
+      }
+      return res.status(403).json({ message: "Admin access is required." });
     }
     const emailHeader = req.headers["x-admin-email"] || req.headers["admin-email"];
     if (emailHeader === "admin@gmail.com" || req.body?.email === "admin@gmail.com") {
       req.user = { isAdmin: true, name: "Admin", email: "admin@gmail.com" };
       return next();
     }
-    if (!token) return res.status(401).json({ message: "No token" });
-    return res.status(403).json({ message: "Admin only" });
+    return res.status(401).json({ message: "Please log in to continue." });
   } catch (err) {
     return res.status(401).json({ message: "Invalid token" });
   }
@@ -411,7 +457,7 @@ app.post("/user/address", async (req, res) => {
     const user = await User.findOneAndUpdate(
       { email: email.trim() },
       { $push: { addresses: { label: label || "Other", address: address.trim() } } },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     ).select("-password");
     if (!user) return res.status(404).json({ message: "User not found" });
     res.json(user);
@@ -525,6 +571,11 @@ app.post("/login", async (req, res) => {
       if (!admin) {
         const hashed = await bcrypt.hash(password, 10);
         admin = await User.create({ name: "Admin", email, password: hashed, isAdmin: true });
+      } else if (!admin.isAdmin) {
+        // The reserved admin login must stay privileged even if this account
+        // was originally created through the regular signup flow.
+        admin.isAdmin = true;
+        await admin.save();
       }
       
       const token = jwt.sign(
@@ -594,15 +645,31 @@ app.get("/cart/:email", async (req, res) => {
 
 app.post("/cart", async (req, res) => {
   try {
-    const { userEmail, productId, name, price, img, size, qty } = req.body;
+    const { userEmail, productId, supplierProductId = "", name, price, unitPrice, stock, img, size, qty } = req.body;
     const itemSize = size || "";
+    const availableStock = Number(stock);
+    if (Number.isFinite(availableStock) && availableStock <= 0) {
+      return res.status(409).json({ message: "This size is out of stock." });
+    }
+    const requestedQty = Math.max(1, Math.floor(Number(qty) || 1));
+    const addQty = Number.isFinite(availableStock) ? Math.min(requestedQty, availableStock) : requestedQty;
+    const cartItemFilter = { userEmail, productId, size: itemSize };
+    if (supplierProductId) cartItemFilter.supplierProductId = supplierProductId;
+    else cartItemFilter.$or = [{ supplierProductId: "" }, { supplierProductId: { $exists: false } }];
     
-    let item = await Cart.findOne({ userEmail, productId, size: itemSize });
+    let item = await Cart.findOne(cartItemFilter);
     if (item) {
-      item.qty += (qty || 1);
+      item.qty = Number.isFinite(availableStock)
+        ? Math.min(availableStock, Math.max(0, Number(item.qty) || 0) + addQty)
+        : (Number(item.qty) || 0) + addQty;
+      item.name = name || item.name;
+      item.price = price ?? item.price;
+      item.unitPrice = unitPrice ?? price ?? item.unitPrice;
+      item.stock = stock ?? item.stock;
+      item.img = img || item.img;
       await item.save();
     } else {
-      item = await Cart.create({ userEmail, productId, name, price, img, size: itemSize, qty: qty || 1 });
+      item = await Cart.create({ userEmail, productId, supplierProductId, name, price, unitPrice: unitPrice ?? price, stock, img, size: itemSize, qty: addQty });
     }
     res.json(item);
   } catch (err) {
@@ -612,8 +679,17 @@ app.post("/cart", async (req, res) => {
 
 app.post("/cart/update-qty", async (req, res) => {
   try {
-    const { userEmail, productId, qty } = req.body;
-    await Cart.findOneAndUpdate({ userEmail, productId }, { qty });
+    const { userEmail, productId, supplierProductId = "", size = "", qty } = req.body;
+    const itemFilter = { userEmail, productId };
+    itemFilter.size = size || "";
+    if (supplierProductId) itemFilter.supplierProductId = supplierProductId;
+    else itemFilter.$or = [{ supplierProductId: "" }, { supplierProductId: { $exists: false } }];
+    const item = await Cart.findOne(itemFilter);
+    if (item) {
+      const requestedQty = Math.max(1, Math.floor(Number(qty) || 1));
+      item.qty = Number.isFinite(Number(item.stock)) ? Math.min(requestedQty, Math.max(0, Number(item.stock))) : requestedQty;
+      await item.save();
+    }
     res.json({ message: "Quantity updated" });
   } catch (err) {
     res.status(500).json({ message: "Failed to update quantity" });
@@ -622,10 +698,12 @@ app.post("/cart/update-qty", async (req, res) => {
 
 app.delete("/cart/:email/:productId", async (req, res) => {
   try {
-    await Cart.findOneAndDelete({ 
-      userEmail: req.params.email, 
-      productId: req.params.productId 
-    });
+    const itemFilter = { userEmail: req.params.email, productId: req.params.productId };
+    itemFilter.size = String(req.query.size || "");
+    const supplierProductId = String(req.query.supplierProductId || "");
+    if (supplierProductId) itemFilter.supplierProductId = supplierProductId;
+    else itemFilter.$or = [{ supplierProductId: "" }, { supplierProductId: { $exists: false } }];
+    await Cart.deleteOne(itemFilter);
     res.json({ message: "Item removed from cart" });
   } catch (err) {
     res.status(500).json({ message: "Failed to remove from cart" });
@@ -644,7 +722,7 @@ app.post("/admin/hero/:slideId", verifyAdmin, upload.single("image"), async (req
     const slide = await HeroSlide.findOneAndUpdate(
       { slideId },
       { img: imgPath },
-      { new: true, upsert: true }
+      { returnDocument: "after", upsert: true }
     );
     res.json(slide);
   } catch (err) {
@@ -665,7 +743,7 @@ app.post("/admin/customer-favourites", verifyAdmin, async (req, res) => {
     const favourite = await CustomerFavourite.findOneAndUpdate(
       { productId },
       { productId },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: "after", upsert: true, setDefaultsOnInsert: true }
     );
     res.json(favourite);
   } catch (err) {
@@ -790,6 +868,9 @@ app.get("/categories", async (req, res) => {
 const productImageUpload = upload.fields([
   { name: "image", maxCount: 1 },
   { name: "images", maxCount: 5 },
+  { name: "similarImages" },
+  { name: "similarProductImages" },
+  { name: "similarProductGalleryImages" },
 ]);
 
 // PRODUCT
@@ -802,6 +883,30 @@ app.post("/admin/product", verifyAdmin, productImageUpload, async (req, res) => 
     ];
     // Compression handled safely by background startup script
     const imagePaths = imageFiles.map((file) => `/uploads/${file.filename}`);
+    const similarImagePaths = (req.files?.similarImages || []).map((file) => `/uploads/${file.filename}`);
+    data.similarImages = [...new Set(similarImagePaths)];
+    if (req.body.similarProducts) {
+      const similarProductData = JSON.parse(req.body.similarProducts);
+      const similarProductFiles = req.files?.similarProductImages || [];
+      const similarProductGalleryFiles = req.files?.similarProductGalleryImages || [];
+      data.similarImages = [];
+      data.similarProducts = similarProductData.map(({ imageIndex, galleryImageIndexes, ...item }) => {
+        const sizeStocks = normalizeSizeStocks(item.sizeStocks);
+        const galleryImages = (Array.isArray(galleryImageIndexes) ? galleryImageIndexes : [])
+          .map((index) => similarProductGalleryFiles[Number(index)]?.filename)
+          .filter(Boolean)
+          .map((filename) => `/uploads/${filename}`);
+        return {
+          ...item,
+          sizeStocks,
+          stock: sizeStocks.length ? sizeStocks.reduce((total, entry) => total + entry.stock, 0) : item.stock,
+          image: Number.isInteger(Number(imageIndex)) && imageIndex !== undefined
+            ? `/uploads/${similarProductFiles[Number(imageIndex)]?.filename || ""}`
+            : item.image || "",
+          images: [...new Set([...(Array.isArray(item.images) ? item.images : []), ...galleryImages])],
+        };
+      }).filter((item) => item.image || item.images.length > 0 || item.name || item.category);
+    }
     if (imagePaths.length > 0) {
       data.images = [...new Set(imagePaths)];
       data.image = data.images[0];
@@ -816,8 +921,15 @@ app.post("/admin/product", verifyAdmin, productImageUpload, async (req, res) => 
     if (data.colors && typeof data.colors === "string") {
       data.colors = data.colors.split(",").map(c => c.trim()).filter(Boolean);
     }
+    if (Object.prototype.hasOwnProperty.call(data, "sizeStocks")) {
+      data.sizeStocks = normalizeSizeStocks(data.sizeStocks);
+      if (data.sizeStocks.length) data.stock = data.sizeStocks.reduce((total, entry) => total + entry.stock, 0);
+    }
     if (data.price) data.price = Number(data.price);
-    if (data.stock) data.stock = Number(data.stock);
+    if (Object.prototype.hasOwnProperty.call(data, "stock")) {
+      data.stock = data.stock === "" ? 0 : Number(data.stock);
+      if (!Number.isFinite(data.stock)) data.stock = 0;
+    }
 
     const product = await Product.create(data);
     res.json(product);
@@ -831,7 +943,13 @@ app.delete("/admin/product/:id", verifyAdmin, async (req, res) => {
   try {
     const product = await Product.findByIdAndDelete(req.params.id);
     if (product) {
-      const allImgs = [...(product.images || []), product.image].filter(Boolean);
+      const allImgs = [
+        ...(product.images || []),
+        ...(product.similarImages || []),
+        ...(product.similarProducts || []).map((item) => item.image),
+        ...(product.similarProducts || []).flatMap((item) => item.images || []),
+        product.image,
+      ].filter(Boolean);
       allImgs.forEach((imgPath) => {
         if (typeof imgPath === "string" && imgPath.startsWith("/uploads/")) {
           const fullPath = path.join(__dirname, imgPath);
@@ -877,6 +995,45 @@ app.put("/admin/product/:id", verifyAdmin, productImageUpload, async (req, res) 
       finalImages.push(...imagePaths);
     }
 
+    if (Object.prototype.hasOwnProperty.call(req.body, "existingSimilarImages") || (req.files?.similarImages || []).length > 0) {
+      let finalSimilarImages = [];
+      try {
+        const parsed = typeof req.body.existingSimilarImages === "string"
+          ? JSON.parse(req.body.existingSimilarImages)
+          : req.body.existingSimilarImages;
+        if (Array.isArray(parsed)) finalSimilarImages.push(...parsed);
+      } catch (e) {
+        if (typeof req.body.existingSimilarImages === "string" && req.body.existingSimilarImages.trim()) {
+          finalSimilarImages.push(req.body.existingSimilarImages.trim());
+        }
+      }
+      finalSimilarImages.push(...(req.files?.similarImages || []).map((file) => `/uploads/${file.filename}`));
+      data.similarImages = [...new Set(finalSimilarImages)];
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, "similarProducts")) {
+      const similarProductData = JSON.parse(req.body.similarProducts || "[]");
+      const similarProductFiles = req.files?.similarProductImages || [];
+      const similarProductGalleryFiles = req.files?.similarProductGalleryImages || [];
+      data.similarImages = [];
+      data.similarProducts = similarProductData.map(({ imageIndex, galleryImageIndexes, ...item }) => {
+        const sizeStocks = normalizeSizeStocks(item.sizeStocks);
+        const galleryImages = (Array.isArray(galleryImageIndexes) ? galleryImageIndexes : [])
+          .map((index) => similarProductGalleryFiles[Number(index)]?.filename)
+          .filter(Boolean)
+          .map((filename) => `/uploads/${filename}`);
+        return {
+          ...item,
+          sizeStocks,
+          stock: sizeStocks.length ? sizeStocks.reduce((total, entry) => total + entry.stock, 0) : item.stock,
+          image: Number.isInteger(Number(imageIndex)) && imageIndex !== undefined
+            ? `/uploads/${similarProductFiles[Number(imageIndex)]?.filename || ""}`
+            : item.image || "",
+          images: [...new Set([...(Array.isArray(item.images) ? item.images : []), ...galleryImages])],
+        };
+      }).filter((item) => item.image || item.images.length > 0 || item.name || item.category);
+    }
+
     if (finalImages.length > 0) {
       data.images = [...new Set(finalImages)];
       data.image = data.images[0];
@@ -891,10 +1048,17 @@ app.put("/admin/product/:id", verifyAdmin, productImageUpload, async (req, res) 
     if (data.colors && typeof data.colors === "string") {
       data.colors = data.colors.split(",").map(c => c.trim()).filter(Boolean);
     }
+    if (Object.prototype.hasOwnProperty.call(data, "sizeStocks")) {
+      data.sizeStocks = normalizeSizeStocks(data.sizeStocks);
+      if (data.sizeStocks.length) data.stock = data.sizeStocks.reduce((total, entry) => total + entry.stock, 0);
+    }
     if (data.price) data.price = Number(data.price);
-    if (data.stock) data.stock = Number(data.stock);
+    if (Object.prototype.hasOwnProperty.call(data, "stock")) {
+      data.stock = data.stock === "" ? 0 : Number(data.stock);
+      if (!Number.isFinite(data.stock)) data.stock = 0;
+    }
 
-    const product = await Product.findByIdAndUpdate(req.params.id, data, { new: true });
+    const product = await Product.findByIdAndUpdate(req.params.id, data, { returnDocument: "after" });
     res.json(product);
   } catch (err) {
     console.error("Update Product Error:", err);
@@ -1006,6 +1170,199 @@ app.get("/products/category/:category", async (req, res) => {
 });
 
 // ORDERS
+app.post(["/orders/whatsapp-checkout", "/api/orders/whatsapp-checkout"], async (req, res) => {
+  const decrementedStock = [];
+  let createdOrderIds = [];
+  try {
+    const { items, shippingInfo, shippingMethod, paymentMethod, userEmail } = req.body;
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ message: "Your cart is empty. Add an item before placing your order." });
+    }
+    if (typeof userEmail !== "string" || !userEmail.trim()) {
+      return res.status(400).json({ message: "Please sign in again before placing your order." });
+    }
+    if (!shippingInfo?.firstName?.trim() || !shippingInfo?.address?.trim() || !shippingInfo?.phone?.trim()) {
+      return res.status(400).json({ message: "Please provide your name, address, and phone number." });
+    }
+
+    // Older cart rows may not have supplierProductId. Recover it from the
+    // saved supplier name and price so checkout validates the correct stock.
+    const normalizedItems = [];
+    for (const item of items) {
+      const productId = String(item.productId || "");
+      let supplierProductId = String(item.supplierProductId || "");
+      const quantity = Number(item.quantity);
+      if (!mongoose.Types.ObjectId.isValid(productId) || (supplierProductId && !mongoose.Types.ObjectId.isValid(supplierProductId)) || !Number.isInteger(quantity) || quantity < 1) {
+        return res.status(400).json({ message: "Invalid product or quantity in order." });
+      }
+      if (!supplierProductId && item.name) {
+        const parent = await Product.findById(productId).select("similarProducts");
+        const name = String(item.name).trim().toLowerCase();
+        const price = Number(item.price);
+        let matches = (parent?.similarProducts || []).filter((supplier) =>
+          String(supplier.name || "").trim().toLowerCase() === name &&
+          Number(supplier.price) === price
+        );
+        if (matches.length > 1 && item.image) {
+          const image = String(item.image).trim();
+          matches = matches.filter((supplier) => String(supplier.image || "").trim() === image);
+        }
+        if (matches.length === 1) supplierProductId = String(matches[0]._id);
+      }
+      normalizedItems.push({ ...item, productId, supplierProductId, quantity });
+    }
+
+    const quantitiesByProduct = new Map();
+    for (const item of normalizedItems) {
+      const { productId, supplierProductId, quantity } = item;
+      const size = String(item.size || "").trim();
+      const itemKey = `${productId}:${supplierProductId}:${size}`;
+      const previous = quantitiesByProduct.get(itemKey);
+      quantitiesByProduct.set(itemKey, { productId, supplierProductId, size, quantity: (previous?.quantity || 0) + quantity });
+    }
+
+    const productsByItemKey = new Map();
+    for (const [itemKey, { productId, supplierProductId, size, quantity }] of quantitiesByProduct) {
+      if (size) {
+        const current = await Product.findById(productId).select("stock sizes sizeStocks similarProducts");
+        if (supplierProductId) {
+          const supplier = current?.similarProducts.id(supplierProductId);
+          const legacySizeStocks = supplier && !(supplier.sizeStocks || []).length
+            ? allocateLegacyStockBySize(supplier.sizes, supplier.stock ?? current.stock)
+            : [];
+          if (legacySizeStocks.length) {
+            await Product.updateOne(
+              { _id: productId, similarProducts: { $elemMatch: { _id: supplierProductId, "sizeStocks.0": { $exists: false } } } },
+              { $set: { "similarProducts.$.sizeStocks": legacySizeStocks } }
+            );
+          }
+        } else if (!(current?.sizeStocks || []).length) {
+          const legacySizeStocks = allocateLegacyStockBySize(current?.sizes, current?.stock);
+          if (legacySizeStocks.length) {
+            await Product.updateOne(
+              { _id: productId, "sizeStocks.0": { $exists: false } },
+              { $set: { sizeStocks: legacySizeStocks } }
+            );
+          }
+        }
+      }
+      let updatedProduct;
+      let usedSizeStock = false;
+      if (supplierProductId) {
+        const hasSupplierSizeStocks = Boolean(size) && await Product.exists({
+          _id: productId,
+          similarProducts: { $elemMatch: { _id: supplierProductId, "sizeStocks.0": { $exists: true } } },
+        });
+        if (hasSupplierSizeStocks) {
+          updatedProduct = await Product.findOneAndUpdate(
+            { _id: productId, similarProducts: { $elemMatch: { _id: supplierProductId, sizeStocks: { $elemMatch: { size, stock: { $gte: quantity } } } } } },
+            { $inc: { "similarProducts.$[supplier].stock": -quantity, "similarProducts.$[supplier].sizeStocks.$[sizeStock].stock": -quantity } },
+            { returnDocument: "after", arrayFilters: [{ "supplier._id": supplierProductId }, { "sizeStock.size": size, "sizeStock.stock": { $gte: quantity } }] }
+          );
+          usedSizeStock = true;
+        } else {
+          updatedProduct = await Product.findOneAndUpdate(
+            { _id: productId, similarProducts: { $elemMatch: { _id: supplierProductId, stock: { $gte: quantity } } } },
+            { $inc: { "similarProducts.$.stock": -quantity } },
+            { returnDocument: "after" }
+          );
+        }
+      } else if (size && await Product.exists({ _id: productId, "sizeStocks.0": { $exists: true } })) {
+        updatedProduct = await Product.findOneAndUpdate(
+          { _id: productId, sizeStocks: { $elemMatch: { size, stock: { $gte: quantity } } } },
+          { $inc: { stock: -quantity, "sizeStocks.$.stock": -quantity } },
+          { returnDocument: "after" }
+        );
+        usedSizeStock = true;
+      } else {
+        updatedProduct = await Product.findOneAndUpdate(
+          { _id: productId, stock: { $gte: quantity } },
+          { $inc: { stock: -quantity } },
+          { returnDocument: "after" }
+        );
+      }
+      if (!updatedProduct) {
+        const currentProduct = await Product.findById(productId).select("name stock similarProducts sizeStocks");
+        const supplier = supplierProductId ? currentProduct?.similarProducts.id(supplierProductId) : null;
+        const sizeEntry = !supplier && size
+          ? (currentProduct?.sizeStocks?.length ? currentProduct.sizeStocks : allocateLegacyStockBySize(currentProduct?.sizes, currentProduct?.stock)).find((entry) => entry.size === size)
+          : null;
+        const supplierSizeEntry = supplier && size
+          ? (supplier.sizeStocks?.length ? supplier.sizeStocks : allocateLegacyStockBySize(supplier.sizes, supplier.stock ?? currentProduct?.stock)).find((entry) => entry.size === size)
+          : null;
+        const available = supplierSizeEntry
+          ? Math.max(0, Number(supplierSizeEntry.stock) || 0)
+          : sizeEntry
+          ? Math.max(0, Number(sizeEntry.stock) || 0)
+          : supplier ? Math.max(0, Number(supplier.stock) || 0) : Math.max(0, Number(currentProduct?.stock) || 0);
+        const name = supplier?.name || currentProduct?.name;
+        const message = currentProduct
+          ? `${name}${size ? ` (${size})` : ""} has only ${available} left in stock. Please update your cart.`
+          : "An item in your cart is no longer available. Please update your cart.";
+        throw Object.assign(new Error(message), { statusCode: 409 });
+      }
+      decrementedStock.push({ productId, supplierProductId, size, quantity, usedSizeStock });
+      productsByItemKey.set(itemKey, updatedProduct);
+    }
+
+    const orders = normalizedItems.map((item) => {
+      const productId = String(item.productId);
+      const supplierProductId = String(item.supplierProductId || "");
+      const size = String(item.size || "").trim();
+      const itemKey = `${productId}:${supplierProductId}:${size}`;
+      const product = productsByItemKey.get(itemKey);
+      const supplier = supplierProductId ? product.similarProducts.id(supplierProductId) : null;
+      return new Order({
+        productName: supplier?.name || product.name,
+        productId,
+        supplierProductId,
+        quantity: Number(item.quantity),
+        price: supplier?.price ?? product.price,
+        size: item.size || "",
+        userEmail,
+        userName: `${shippingInfo.firstName} ${shippingInfo.lastName || ""}`.trim(),
+        phone: shippingInfo.phone,
+        shippingAddress: shippingInfo,
+        shippingMethod: shippingMethod || "standard",
+        paymentMethod: paymentMethod || "whatsapp",
+        status: "Ordered",
+      });
+    });
+
+    createdOrderIds = orders.map((order) => order._id);
+    await Order.insertMany(orders);
+    return res.status(201).json({ message: "Order recorded and stock updated." });
+  } catch (err) {
+    if (createdOrderIds.length) {
+      await Order.deleteMany({ _id: { $in: createdOrderIds } }).catch(() => {});
+    }
+    for (const { productId, supplierProductId, size, quantity, usedSizeStock } of decrementedStock.reverse()) {
+      if (supplierProductId) {
+        if (usedSizeStock) {
+          await Product.updateOne(
+            { _id: productId, "similarProducts._id": supplierProductId },
+            { $inc: { "similarProducts.$[supplier].stock": quantity, "similarProducts.$[supplier].sizeStocks.$[sizeStock].stock": quantity } },
+            { arrayFilters: [{ "supplier._id": supplierProductId }, { "sizeStock.size": size }] }
+          ).catch(() => {});
+        } else {
+          await Product.updateOne(
+            { _id: productId, "similarProducts._id": supplierProductId },
+            { $inc: { "similarProducts.$.stock": quantity } }
+          ).catch(() => {});
+        }
+      } else if (usedSizeStock) {
+        await Product.updateOne(
+          { _id: productId, "sizeStocks.size": size },
+          { $inc: { stock: quantity, "sizeStocks.$.stock": quantity } }
+        ).catch(() => {});
+      } else {
+        await Product.updateOne({ _id: productId }, { $inc: { stock: quantity } }).catch(() => {});
+      }
+    }
+    return res.status(err.statusCode || 500).json({ message: err.statusCode ? err.message : "Could not place the order. Please try again." });
+  }
+});
+
 app.post("/orders", async (req, res) => {
   try {
     const order = await Order.create(req.body);
