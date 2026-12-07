@@ -8,6 +8,25 @@ import { useCart } from "../context/CartContext";
 import { trackEvent } from "../utils/metaPixel";
 import "./ProductDetailPage.css";
 
+const SIZE_ORDER = ["XXXS", "3XS", "XXS", "2XS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "XXXL", "3XL", "4XL", "5XL"];
+
+const sortSizes = (sizes) => sizes
+  .map((size, index) => ({ size, index, normalized: size.toUpperCase() }))
+  .sort((a, b) => {
+    const aNumber = Number(a.normalized);
+    const bNumber = Number(b.normalized);
+    if (Number.isFinite(aNumber) && Number.isFinite(bNumber)) return aNumber - bNumber || a.index - b.index;
+    if (Number.isFinite(aNumber)) return -1;
+    if (Number.isFinite(bNumber)) return 1;
+    const aRank = SIZE_ORDER.indexOf(a.normalized);
+    const bRank = SIZE_ORDER.indexOf(b.normalized);
+    if (aRank !== -1 && bRank !== -1) return aRank - bRank || a.index - b.index;
+    if (aRank !== -1) return -1;
+    if (bRank !== -1) return 1;
+    return a.index - b.index;
+  })
+  .map(({ size }) => size);
+
 const getSizeStockAllocation = (item, fallbackStock) => {
   const savedStocks = Array.isArray(item?.sizeStocks) ? item.sizeStocks : [];
   if (savedStocks.length) return savedStocks;
@@ -268,9 +287,9 @@ const ProductDetailPage = () => {
   const rawSizes = Array.isArray(displayProduct.sizes)
     ? displayProduct.sizes.flatMap(s => typeof s === "string" ? s.split(",") : s)
     : (typeof displayProduct.sizes === "string" ? displayProduct.sizes.split(",") : []);
-  const sizes = rawSizes
+  const sizes = sortSizes(rawSizes
     .map(s => String(s).trim())
-    .filter(Boolean);
+    .filter(Boolean));
   const mainProductImages = product.images && product.images.length > 0 ? product.images : (product.image ? [product.image] : []);
   const normalizeImagePath = (image) => String(image || "")
     .replace(/^https?:\/\/[^/]+/i, "")
@@ -519,22 +538,6 @@ const ProductDetailPage = () => {
 
           </div>
         </div>
-
-        {/* Manufacturing details segment */}
-        {isManufactured && !selectedSupplierProduct && (
-          <div className="manufacturing-details-block animate-fade-in">
-            <div className="mfg-icon-box">🎀</div>
-            <div className="mfg-content">
-              <h3>Original Atelier Manufacturing</h3>
-              <p>This item is designed and tailored directly by <strong>Eve's Era</strong>. We utilize 100% organic cottons, pure Mulberry silks, and ethically harvested wool. By manufacturing in-house, we eliminate retail markup and guarantee beautiful, sustainable tailoring.</p>
-              <div className="specs-list-mini">
-                <div className="spec-pill">🧵 Material: {product.materials || "Mulberry Silk & Organic Cotton"}</div>
-                <div className="spec-pill">📍 Atelier: Eves Era Boutique Studio</div>
-                <div className="spec-pill">🌱 Ecology: 100% Carbon Offset Production</div>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Customer Reviews Section */}
         <div className="review-section">

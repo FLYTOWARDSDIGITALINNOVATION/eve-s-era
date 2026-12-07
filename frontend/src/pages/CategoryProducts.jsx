@@ -229,28 +229,11 @@ const CategoryProducts = () => {
                       className={`pill-btn ${modelFilter === "all" ? "active" : ""}`}
                       onClick={() => {
                         setModelFilter("all");
+                        navigate("/category/all");
                         if (window.innerWidth < 768) scrollToProducts();
                       }}
                     >
                       All Collections
-                    </button>
-                    <button
-                      className={`pill-btn ${modelFilter === "manufactured" ? "active" : ""}`}
-                      onClick={() => {
-                        setModelFilter("manufactured");
-                        if (window.innerWidth < 768) scrollToProducts();
-                      }}
-                    >
-                      ✨ Eve's Era Original
-                    </button>
-                    <button
-                      className={`pill-btn ${modelFilter === "resell" ? "active" : ""}`}
-                      onClick={() => {
-                        setModelFilter("resell");
-                        if (window.innerWidth < 768) scrollToProducts();
-                      }}
-                    >
-                      Curated Resell
                     </button>
                   </div>
                 </div>
