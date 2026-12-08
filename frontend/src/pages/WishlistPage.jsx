@@ -44,9 +44,12 @@ const WishlistPage = () => {
           <>
             <h2 className="page-title">My Wishlist <span>({wishlist.length})</span></h2>
             <div className="products-grid">
-              {wishlist.map((product) => (
+              {wishlist.map((product, index) => (
                 /* Ensure ProductCard uses removeFromWishlist and addToCart from Context */
-                <ProductCard key={product.id || product.productId} product={product} />
+                <ProductCard
+                  key={product._id || product.id || product.productId || index}
+                  product={product}
+                />
               ))}
             </div>
           </>

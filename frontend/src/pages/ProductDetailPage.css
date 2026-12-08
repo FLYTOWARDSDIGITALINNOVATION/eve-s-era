@@ -3,7 +3,10 @@
   min-height: 100vh;
 }
 
-.detail-container {
+.container.detail-container {
+  width: 100%;
+  max-width: none;
+  margin: 0;
   padding-top: 30px;
   padding-bottom: 80px;
 }
