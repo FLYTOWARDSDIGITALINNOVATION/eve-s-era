@@ -14,14 +14,25 @@
   flex: 1;
 }
 
+/* Keep the page shell out of the generic .category-page carousel styles. */
+.category-page-wrapper .category-page.container {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 /* =========================================
    CATEGORY LAYOUT: Fixed Left Sidebar + Main
    ========================================= */
 .category-layout {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: 36px;
   align-items: start;
+  min-width: 0;
 }
 
 /* 🌟 Fixed/Sticky Left Sidebar */
@@ -323,6 +334,7 @@
 .category-main-content {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .category-header-banner {
@@ -487,7 +499,7 @@
   }
 
   .category-layout {
-    grid-template-columns: 240px 1fr;
+    grid-template-columns: 240px minmax(0, 1fr);
     gap: 20px;
     align-items: start;
   }
@@ -551,7 +563,7 @@
   }
 
   .category-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 18px;
   }
 
@@ -674,7 +686,19 @@
   }
 
   .product-grid {
-    grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
+  }
+}
+
+@media (max-width: 360px) {
+  .category-page-wrapper .category-page,
+  .category-page.container {
+    padding-right: 10px !important;
+    padding-left: 10px !important;
+  }
+
+  .product-grid {
+    gap: 8px;
   }
 }

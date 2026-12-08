@@ -177,3 +177,57 @@
   color: #999999;
   padding: 40px;
 }
+
+@media (max-width: 640px) {
+  .remove-product-page {
+    padding: 20px 12px;
+  }
+
+  .rp-container {
+    padding: 20px 14px;
+    border-radius: 16px;
+  }
+
+  .rp-header {
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+
+  .rp-header h2 {
+    font-size: 20px;
+  }
+
+  .rp-item {
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .rp-item-info {
+    min-width: 0;
+    gap: 10px;
+  }
+
+  .rp-item-info img {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+  }
+
+  .rp-item-info h3 {
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+
+  .rp-actions {
+    flex-direction: column;
+    flex: 0 0 auto;
+  }
+
+  .rp-edit-btn,
+  .rp-delete-btn {
+    justify-content: center;
+    padding: 7px 10px;
+  }
+}

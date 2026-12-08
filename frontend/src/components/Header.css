@@ -121,6 +121,14 @@
   box-sizing: border-box;
 }
 
+/* Let the header contents use the full-width header instead of the shared 1280px container. */
+.main-nav.container {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: clamp(16px, 5vw, 96px);
+}
+
 .logo-brand {
   display: flex;
   align-items: center;

@@ -13,6 +13,7 @@
 .admin-cards {
   display: flex;
   gap: 20px;
+  flex-wrap: wrap;
 }
 
 .admin-card {
@@ -27,4 +28,23 @@
 
 .admin-card:hover {
   background: #ede9ff;
+}
+
+@media (max-width: 640px) {
+  .admin-container {
+    padding: 24px 16px;
+  }
+
+  .admin-container h1 {
+    font-size: clamp(22px, 7vw, 30px);
+  }
+
+  .admin-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  }
+
+  .admin-card {
+    padding: 16px;
+  }
 }

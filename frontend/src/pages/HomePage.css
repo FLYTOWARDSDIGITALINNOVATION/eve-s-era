@@ -507,7 +507,10 @@
    CATEGORIES SHOWCASE (Directly below Hero)
 ========================================= */
 .container.categories-showcase-section {
-  padding: 48px 20px 80px;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 48px clamp(20px, 5vw, 96px) 80px;
   background: #fff;
   scroll-margin-top: 90px;
 }
@@ -841,6 +844,38 @@
   }
 }
 
+@media (max-width: 480px) {
+  .categories-showcase-section.container {
+    padding: 38px 12px 56px;
+  }
+
+  .categories-showcase-header {
+    margin-bottom: 26px;
+  }
+
+  .categories-showcase-title {
+    font-size: clamp(25px, 8vw, 32px);
+  }
+
+  .categories-showcase-grid {
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+
+  .category-showcase-card {
+    flex-basis: calc((100% - 12px) / 2);
+  }
+
+  .cat-card-image-wrap {
+    height: clamp(150px, 48vw, 190px);
+  }
+
+  .categories-slider-controls button {
+    width: 34px;
+    height: 34px;
+  }
+}
+
 @media (min-width: 769px) and (max-width: 1100px) {
   .category-showcase-card {
     flex-basis: calc((100% - 56px) / 3);
@@ -998,8 +1033,11 @@
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: stretch;
   gap: clamp(48px, 7vw, 140px);
-  max-width: 1600px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding-inline: clamp(20px, 5vw, 96px);
+  box-sizing: border-box;
 }
 
 .why-choose-image-wrap {
@@ -1074,6 +1112,7 @@
   .why-choose-content {
     grid-template-columns: 1fr;
     gap: 0;
+    padding-inline: 16px;
   }
 
   .why-choose-image-wrap {

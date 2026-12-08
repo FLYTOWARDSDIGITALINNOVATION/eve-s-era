@@ -8,8 +8,9 @@
 }
 
 .ao-container {
-  max-width: 1000px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   background: var(--white);
   padding: 40px;
   border-radius: var(--border-radius-lg);
@@ -17,6 +18,7 @@
   box-shadow: var(--shadow-sm);
   box-sizing: border-box;
   width: 100%;
+  min-width: 0;
 }
 
 .ao-header {
@@ -177,6 +179,7 @@
 /* Table wrapper: allow horizontal scroll, block viewport blowout */
 .table-wrapper {
   width: 100%;
+  min-width: 0;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   border-radius: var(--border-radius);
@@ -236,6 +239,26 @@
   .status-select {
     font-size: 11px;
     padding: 5px 10px;
+  }
+}
+
+@media (max-width: 420px) {
+  .admin-orders-page {
+    padding: 10px 8px;
+  }
+
+  .ao-container {
+    padding: 16px 10px;
+  }
+
+  .filter-bar {
+    padding: 10px;
+  }
+
+  .orders-table th,
+  .orders-table td {
+    padding: 9px 10px;
+    font-size: 11px;
   }
 }
 

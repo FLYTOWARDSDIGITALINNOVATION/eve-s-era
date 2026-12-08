@@ -4,7 +4,7 @@
 
 .admin-support-page.chat-mode {
     width: 100%;
-    max-width: 1200px;
+    max-width: none;
     height: 85vh;
     padding: 20px;
     margin: 20px auto;
@@ -30,12 +30,13 @@
 }
 
 .chat-sidebar {
-    width: 350px;
-    min-width: 0;
-    border-right: 1px solid #e2e8f0;
-    display: flex;
-    flex-direction: column;
-    background: #fff;
+  width: 350px;
+  flex: 0 0 350px;
+  min-width: 0;
+  border-right: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
 }
 
 .sidebar-header {
@@ -314,6 +315,7 @@
 
     .chat-sidebar {
         width: 100%;
+        flex: 1 1 100%;
         min-width: 0;
     }
 
@@ -332,5 +334,18 @@
 
     .mobile-back {
         display: block;
+    }
+}
+
+@media (min-width: 769px) and (max-width: 1000px) {
+    .admin-support-page.chat-mode {
+        padding: 14px;
+        margin: 14px auto;
+        height: calc(100dvh - 28px);
+    }
+
+    .chat-sidebar {
+        width: 290px;
+        flex-basis: 290px;
     }
 }

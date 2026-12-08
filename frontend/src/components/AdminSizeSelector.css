@@ -220,3 +220,19 @@
   color: #999999;
   font-style: italic;
 }
+
+@media (max-width: 480px) {
+  .admin-size-selector-wrap {
+    padding: 12px;
+  }
+
+  .admin-size-presets {
+    flex-wrap: wrap;
+  }
+
+  .admin-size-dropdown,
+  .admin-custom-size-box {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+}
