@@ -141,8 +141,8 @@ const Footer = () => {
                     <div className="footer-legal">
                         <p>&copy; {new Date().getFullYear()} Eve's Era. All rights reserved.</p>
                         <div className="legal-links">
-                            <Link to="/privacy">Privacy</Link>
-                            <Link to="/terms">Terms</Link>
+                            <Link to="/privacy">Privacy Policy</Link>
+                            <Link to="/terms">Terms &amp; Conditions</Link>
                         </div>
                     </div>
                     

@@ -62,6 +62,9 @@ function App() {
             {/* Legal Policies */}
             <Route path="/privacy" element={<LegalPage defaultTab="privacy" />} />
             <Route path="/terms" element={<LegalPage defaultTab="terms" />} />
+            <Route path="/refund-policy" element={<LegalPage defaultTab="refund" />} />
+            <Route path="/product-pricing" element={<LegalPage defaultTab="products" />} />
+            <Route path="/shipping-delivery" element={<LegalPage defaultTab="shipping" />} />
             <Route path="/cookies" element={<LegalPage defaultTab="cookies" />} />
             <Route path="/legal" element={<LegalPage defaultTab="privacy" />} />
 

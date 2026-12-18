@@ -321,11 +321,38 @@
 .remember-me,
 .terms-check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   color: var(--text-gray);
   cursor: pointer;
   font-weight: 500;
+}
+
+.terms-check {
+  width: 100%;
+}
+
+.terms-check input[type="checkbox"] {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.terms-copy {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.terms-check a {
+  color: var(--dark-pink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.terms-check a:hover {
+  color: var(--accent-color);
 }
 
 .forgot-password {
