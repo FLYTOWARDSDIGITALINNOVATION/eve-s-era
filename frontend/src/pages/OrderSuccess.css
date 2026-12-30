@@ -15,6 +15,27 @@
     max-width: 450px;
 }
 
+.success-order-details {
+    margin: 20px 0;
+    text-align: left;
+    border-top: 1px solid #e2e8f0;
+}
+
+.success-order-item {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 0;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.success-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
 .main-check-icon {
     color: #10b981;
     margin-bottom: 20px;

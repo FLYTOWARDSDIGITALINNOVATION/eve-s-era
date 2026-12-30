@@ -15,7 +15,7 @@ const crypto = require("crypto");
 const Razorpay = require("razorpay");
 const sharp = require("sharp");
 const { OAuth2Client } = require('google-auth-library');
-require("dotenv").config();
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com");
 
@@ -154,6 +154,8 @@ const orderSchema = new mongoose.Schema({
   },
   shippingMethod: { type: String, default: "standard" },
   paymentMethod: { type: String, default: "cod" },
+  razorpayOrderId: { type: String, default: "" },
+  razorpayPaymentId: { type: String, default: "" },
   status: { type: String, default: "Ordered" },
   createdAt: { type: Date, default: Date.now },
 });
@@ -161,6 +163,19 @@ const orderSchema = new mongoose.Schema({
 
 orderSchema.index({ createdAt: -1 });
 const Order = mongoose.model("Order", orderSchema);
+
+const paymentCheckoutSchema = new mongoose.Schema({
+  razorpayOrderId: { type: String, unique: true, required: true },
+  razorpayPaymentId: { type: String, default: "" },
+  userEmail: String,
+  shippingInfo: mongoose.Schema.Types.Mixed,
+  shippingMethod: String,
+  items: [{ productId: String, supplierProductId: String, quantity: Number, size: String, price: Number, name: String }],
+  amount: Number,
+  orderIds: [mongoose.Schema.Types.ObjectId],
+  status: { type: String, default: "pending" },
+}, { timestamps: true });
+const PaymentCheckout = mongoose.model("PaymentCheckout", paymentCheckoutSchema);
 
 // CART
 const cartSchema = new mongoose.Schema({
@@ -1377,24 +1392,134 @@ app.get("/orders/:email", async (req, res) => {
 });
 
 // RAZORPAY ENDPOINTS
-app.post("/create-razorpay-order", async (req, res) => {
+const recordPaidCheckout = async (razorpayOrderId, razorpayPaymentId) => {
+  const session = await mongoose.startSession();
+  let orderIds;
   try {
+    await session.withTransaction(async () => {
+      const checkout = await PaymentCheckout.findOne({ razorpayOrderId }).session(session);
+      if (!checkout) throw Object.assign(new Error("Payment checkout not found."), { statusCode: 404 });
+      if (checkout.status === "ordered") {
+        orderIds = checkout.orderIds;
+        return;
+      }
+
+      const orders = [];
+      for (const item of checkout.items) {
+        const product = await Product.findById(item.productId).session(session);
+        const selected = item.supplierProductId
+          ? product?.similarProducts.id(item.supplierProductId)
+          : product;
+        if (!selected) throw Object.assign(new Error("A product is no longer available."), { statusCode: 409 });
+
+        const size = item.size || "";
+        const stock = Math.max(0, Number(selected.stock ?? product.stock) || 0);
+        if (size && !selected.sizeStocks?.length) {
+          selected.sizeStocks = allocateLegacyStockBySize(selected.sizes, stock);
+        }
+        const sizeStock = size
+          ? selected.sizeStocks?.find(entry => String(entry.size || "").trim().toLowerCase() === size.toLowerCase())
+          : null;
+        const available = size ? Number(sizeStock?.stock || 0) : stock;
+        if (available < item.quantity || stock < item.quantity) {
+          throw Object.assign(new Error("Stock changed after payment. Please contact support."), { statusCode: 409 });
+        }
+        selected.stock = stock - item.quantity;
+        if (sizeStock) sizeStock.stock -= item.quantity;
+        await product.save({ session });
+        orders.push({
+          productName: item.name, productId: item.productId,
+          supplierProductId: item.supplierProductId, quantity: item.quantity,
+          price: item.price, size, userEmail: checkout.userEmail,
+          userName: `${checkout.shippingInfo.firstName} ${checkout.shippingInfo.lastName || ""}`.trim(),
+          phone: checkout.shippingInfo.phone, shippingAddress: checkout.shippingInfo,
+          shippingMethod: checkout.shippingMethod, paymentMethod: "razorpay",
+          razorpayOrderId, razorpayPaymentId, status: "Ordered",
+        });
+      }
+      const saved = await Order.insertMany(orders, { session });
+      orderIds = saved.map(order => order._id);
+      checkout.orderIds = orderIds;
+      checkout.razorpayPaymentId = razorpayPaymentId;
+      checkout.status = "ordered";
+      await checkout.save({ session });
+    });
+    return orderIds;
+  } finally {
+    await session.endSession();
+  }
+};
+
+app.post("/create-razorpay-order", async (req, res) => {
+  let stage = "cart lookup";
+  try {
+    const { items, shippingMethod = "standard", shippingInfo, userEmail } = req.body;
+    if (!Array.isArray(items) || !items.length || shippingMethod !== "standard" ||
+        typeof userEmail !== "string" || !userEmail.trim() ||
+        !shippingInfo?.firstName?.trim() || !shippingInfo?.address?.trim() || !shippingInfo?.phone?.trim()) {
+      return res.status(400).json({ message: "Please provide a cart and valid shipping method." });
+    }
+
+    // Match the standard shipping cost shown at checkout.
+    let amount = 5000;
+    const checkoutItems = [];
+    for (const item of items) {
+      const quantity = Number(item.quantity);
+      const supplierProductId = item.supplierProductId || "";
+      if (!mongoose.Types.ObjectId.isValid(item.productId) ||
+          (supplierProductId && !mongoose.Types.ObjectId.isValid(supplierProductId)) ||
+          !Number.isSafeInteger(quantity) || quantity < 1) {
+        return res.status(400).json({ message: "Invalid product or quantity in cart." });
+      }
+      const product = await Product.findById(item.productId).select("name price similarProducts");
+      const selected = supplierProductId ? product?.similarProducts.id(supplierProductId) : product;
+      const price = Number(selected?.price);
+      if (!selected || !Number.isFinite(price) || price < 0) {
+        return res.status(400).json({ message: "An item is no longer available." });
+      }
+      amount += Math.round(price * 100) * quantity;
+      checkoutItems.push({
+        productId: String(item.productId), supplierProductId, quantity,
+        size: String(item.size || "").trim(), price, name: selected.name,
+      });
+    }
+    if (!Number.isSafeInteger(amount) || amount < 100) {
+      return res.status(400).json({ message: "Invalid order amount." });
+    }
+
+    stage = "payment provider";
     const instance = new Razorpay({
       key_id: process.env.RAZORPAY_KEY_ID,
       key_secret: process.env.RAZORPAY_KEY_SECRET,
     });
 
     const options = {
-      amount: req.body.amount, // amount in the smallest currency unit
+      amount,
       currency: "INR",
       receipt: "receipt_order_" + Date.now(),
     };
 
     const order = await instance.orders.create(options);
-    if (!order) return res.status(500).send("Some error occured");
-    res.json({ order, key_id: process.env.RAZORPAY_KEY_ID });
+    if (!order) return res.status(500).json({ message: "Could not create payment order." });
+    stage = "checkout storage";
+    await PaymentCheckout.create({
+      razorpayOrderId: order.id, userEmail: userEmail.trim(), shippingInfo,
+      shippingMethod, items: checkoutItems, amount,
+    });
+    res.json({ order, order_id: order.id, amount: order.amount, currency: order.currency, key_id: process.env.RAZORPAY_KEY_ID });
   } catch (error) {
-    res.status(500).send(error);
+    console.error("Razorpay order creation failed", {
+      stage,
+      errorType: error?.name || "Error",
+      statusCode: error?.statusCode || error?.status,
+      code: typeof error?.code === "number" ? error.code : undefined,
+    });
+    const message = stage === "checkout storage"
+      ? "Could not save checkout details. Please try again."
+      : stage === "cart lookup"
+      ? "Could not load cart details. Please try again."
+      : "Could not create payment order with Razorpay. Please try again.";
+    res.status(500).json({ message });
   }
 });
 
@@ -1404,7 +1529,15 @@ app.post("/verify-razorpay-payment", async (req, res) => {
       razorpay_order_id,
       razorpay_payment_id,
       razorpay_signature,
-    } = req.body;
+    } = req.body || {};
+
+    if (
+      typeof razorpay_order_id !== "string" || !razorpay_order_id.trim() ||
+      typeof razorpay_payment_id !== "string" || !razorpay_payment_id.trim() ||
+      typeof razorpay_signature !== "string" || !razorpay_signature.trim()
+    ) {
+      return res.status(400).json({ message: "Missing payment verification details." });
+    }
 
     const sign = razorpay_order_id + "|" + razorpay_payment_id;
     const expectedSign = crypto
@@ -1412,13 +1545,22 @@ app.post("/verify-razorpay-payment", async (req, res) => {
       .update(sign.toString())
       .digest("hex");
 
-    if (razorpay_signature === expectedSign) {
-      return res.status(200).json({ message: "Payment verified successfully" });
+    const receivedSigBuf = Buffer.from(razorpay_signature, "utf8");
+    const expectedSigBuf = Buffer.from(expectedSign, "utf8");
+    const isValidSignature =
+      receivedSigBuf.length === expectedSigBuf.length &&
+      crypto.timingSafeEqual(receivedSigBuf, expectedSigBuf);
+
+    if (isValidSignature) {
+      const orderIds = await recordPaidCheckout(razorpay_order_id, razorpay_payment_id);
+      return res.status(200).json({ message: "Payment verified successfully", orderIds });
     } else {
       return res.status(400).json({ message: "Invalid signature sent!" });
     }
   } catch (error) {
-    res.status(500).send(error);
+    res.status(error.statusCode || 500).json({
+      message: error.statusCode ? error.message : "Order recording is pending. Please contact support.",
+    });
   }
 });
 

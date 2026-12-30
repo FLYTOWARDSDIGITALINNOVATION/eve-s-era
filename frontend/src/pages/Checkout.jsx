@@ -5,8 +5,27 @@ import { ChevronLeft, Lock } from 'lucide-react';
 import { useLocation, useNavigate } from "react-router-dom";
 import './Checkout.css';
 
+let razorpayScriptPromise;
+const loadRazorpayCheckout = () => {
+  if (window.Razorpay) return Promise.resolve();
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = resolve;
+      script.onerror = () => {
+        script.remove();
+        razorpayScriptPromise = undefined;
+        reject(new Error('Could not load Razorpay Checkout. Please try again.'));
+      };
+      document.body.appendChild(script);
+    });
+  }
+  return razorpayScriptPromise;
+};
+
 const Checkout = () => {
-  const { cart, addToCart } = useCart();
+  const { cart, addToCart, removeFromCart } = useCart();
   const location = useLocation();
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem("user"));
@@ -36,7 +55,7 @@ const Checkout = () => {
 
   // State for selection logic
   const [selectedShipping, setSelectedShipping] = useState('standard');
-  const [selectedPayment, setSelectedPayment] = useState('card');
+  const [paymentReceived, setPaymentReceived] = useState(false);
   const [isPreparingOrder, setIsPreparingOrder] = useState(false);
   const [checkoutAlert, setCheckoutAlert] = useState('');
   const [liveStockByItem, setLiveStockByItem] = useState({});
@@ -100,117 +119,80 @@ const Checkout = () => {
   const shippingCost = shippingCosts[selectedShipping];
   const total = subtotal + shippingCost;
 
-  // Customer Care number from the site's footer, in WhatsApp international format.
-  const whatsappNumber = '916374226455';
-
-  const getWhatsAppOrderMessage = (imageUrls = []) => {
-    const items = checkoutCart.map(item =>
-      `• ${item.name}${item.size ? ` (Size: ${item.size})` : ''} × ${item.qty} — ₹${(item.price * item.qty).toFixed(2)}`
-    ).join('\n');
-    const message = [
-      ...imageUrls.filter(Boolean),
-      ...(imageUrls.some(Boolean) ? [''] : []),
-      "Hello Eve's Era, I'd like to place this order:",
-      '',
-      `Name: ${shippingInfo.firstName} ${shippingInfo.lastName}`.trim(),
-      `Email: ${shippingInfo.email || 'Not provided'}`,
-      `Phone: ${shippingInfo.phone}`,
-      `Address: ${shippingInfo.address}`,
-      '',
-      'Items:',
-      items,
-      '',
-      `Shipping: ${selectedShipping} (₹${shippingCost.toFixed(2)})`,
-      `Payment: ${selectedPayment}`,
-      `Total: ₹${total.toFixed(2)}`
-    ].join('\n');
-    return message;
-  };
-
   const handlePlaceOrder = async () => {
-    if (isPreparingOrder) return;
-    if (buyNowItem && !hasBuyNowItem) return;
-    if (!user) {
-      navigate("/auth", { state: { from: "/checkout", isLogin: false } });
-      return;
-    }
-
-    if (!checkoutCart.length) {
-      setCheckoutAlert('Your cart is empty. Add an item before placing your order.');
-      return;
-    }
-    if (hasOutOfStockItems) {
-      setCheckoutAlert('Remove out of stock items from your cart before placing the order.');
-      return;
-    }
+    if (isPreparingOrder || paymentReceived || (buyNowItem && !hasBuyNowItem)) return;
     if (!user?.email) {
-      setCheckoutAlert('Please sign in again before placing your order.');
       navigate("/auth", { state: { from: "/checkout", isLogin: true } });
       return;
     }
+    if (!checkoutCart.length || hasOutOfStockItems) {
+      setCheckoutAlert('Please update your cart before paying.');
+      return;
+    }
     if (!shippingInfo.firstName.trim() || !shippingInfo.address.trim() || !shippingInfo.phone.trim()) {
-      alert("Please fill in your name, phone number and address");
+      setCheckoutAlert('Please fill in your name, phone number and address.');
       return;
     }
 
     setIsPreparingOrder(true);
     try {
-      const orderResponse = await fetch(`${API_BASE_URL}/orders/whatsapp-checkout`, {
+      await loadRazorpayCheckout();
+      const response = await fetch(`${API_BASE_URL}/create-razorpay-order`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userEmail: user.email.trim(),
+          userEmail: user.email,
           shippingInfo,
           shippingMethod: selectedShipping,
-          paymentMethod: selectedPayment,
           items: checkoutCart.map(item => ({
-            productId: item.productId || item._id || item.id,
+            productId: item.parentProductId || item.productId || item._id || item.id,
+            supplierProductId: item.supplierProductId || '',
             quantity: Number(item.qty),
             size: item.size || '',
-            supplierProductId: item.supplierProductId || '',
-            name: item.name || '',
-            price: Number(item.unitPrice || item.price),
-            image: item.img || item.image || '',
           })),
         }),
       });
-      const orderResult = await orderResponse.json().catch(() => ({}));
-      if (!orderResponse.ok) {
-        throw new Error(orderResult.message || 'Could not place the order. Please try again.');
-      }
-      setIsOrderRecorded(true);
+      const order = await response.json();
+      if (!response.ok) throw new Error(order.message || 'Could not start payment.');
 
-      const imageUrls = await Promise.all(checkoutCart.map(async item => {
-        const id = item.productId || item._id || item.id;
-        let image = '';
-        try {
-          if (id) {
-            const response = await fetch(`${API_BASE_URL}/products/${id}`);
-            if (response.ok) {
-              const product = await response.json();
-              image = product.image || product.images?.[0] || '';
-            }
+      const checkout = new window.Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        order_id: order.order_id,
+        name: "Eve's Era",
+        prefill: { name: shippingInfo.firstName, email: user.email, contact: shippingInfo.phone },
+        modal: { ondismiss: () => setIsPreparingOrder(false) },
+        handler: async (payment) => {
+          setPaymentReceived(true);
+          try {
+            const result = await fetch(`${API_BASE_URL}/verify-razorpay-payment`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payment),
+            });
+            const confirmation = await result.json();
+            if (!result.ok) throw new Error(confirmation.message || 'Payment confirmation is pending. Please contact support before retrying.');
+            setIsOrderRecorded(true);
+            await Promise.all(checkoutCart.map(item =>
+              removeFromCart(item.productId || item.parentProductId || item._id || item.id, item.supplierProductId || '', item.size || '')
+            ));
+            navigate('/order-success', { state: { orderIds: confirmation.orderIds } });
+          } catch (err) {
+            setCheckoutAlert(err.message || 'Payment confirmation is pending. Please contact support.');
+          } finally {
+            setIsPreparingOrder(false);
           }
-          image ||= item.image || item.img || '';
-        } catch {
-          image = item.image || item.img || '';
-        }
-        if (!image) return '';
-        if (image.startsWith('http')) return image;
-        const publicApiBase = /localhost|127\.0\.0\.1/.test(API_BASE_URL)
-          ? 'https://eveseraclothing.com/api'
-          : API_BASE_URL;
-        return `${publicApiBase}${image.startsWith('/') ? image : `/${image}`}`;
-      }));
-
-      const message = getWhatsAppOrderMessage(imageUrls);
-      // Stock is decremented and the order recorded before opening WhatsApp.
-      const encodedMessage = encodeURIComponent(message);
-      const whatsappUrl = `whatsapp://send?phone=${whatsappNumber}&text=${encodedMessage}`;
-      window.location.assign(whatsappUrl);
+        },
+      });
+      checkout.on('payment.failed', () => {
+        setIsPreparingOrder(false);
+        setCheckoutAlert('Payment failed. Please try again.');
+      });
+      checkout.open();
     } catch (err) {
-      setCheckoutAlert(err.message || 'Could not place the order. Please try again.');
       setIsPreparingOrder(false);
+      setCheckoutAlert(err.message || 'Could not start payment.');
     }
   };
 
@@ -319,86 +301,7 @@ const Checkout = () => {
                 <span className="step-num">3</span>
                 <h3>Payment Method</h3>
               </div>
-              <div className="payment-selection-container">
-
-                {/* 1. Credit Card */}
-                <label className={`method-option ${selectedPayment === 'card' ? 'active' : ''}`}>
-                  <input
-                    type="radio"
-                    name="payment"
-                    onChange={() => setSelectedPayment('card')}
-                    checked={selectedPayment === 'card'}
-                  />
-                  <span className="custom-radio"></span>
-                  <div className="method-details"><span className="method-title">Credit / Debit Card</span></div>
-                  <div className="card-icons">
-                    <img src="https://upload.wikimedia.org/wikipedia/commons/5/5e/Visa_Inc._logo.svg" alt="Visa" />
-                    <img src="https://upload.wikimedia.org/wikipedia/commons/2/2a/Mastercard-logo.svg" alt="Mastercard" />
-                  </div>
-                </label>
-
-                {selectedPayment === 'card' && (
-                  <div className="payment-form">
-                    <div className="field full">
-                      <label>Card Number</label>
-                      <input type="text" placeholder="1234 5678 9012 3456" />
-                    </div>
-                    <div className="input-grid">
-                      <div className="field">
-                        <label>Expiry Date</label>
-                        <input type="text" placeholder="MM/YY" />
-                      </div>
-                      <div className="field">
-                        <label>CVV</label>
-                        <input type="text" placeholder="123" />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* 2. Google Pay */}
-                <label className={`method-option ${selectedPayment === 'gpay' ? 'active' : ''}`}>
-                  <input
-                    type="radio"
-                    name="payment"
-                    onChange={() => setSelectedPayment('gpay')}
-                    checked={selectedPayment === 'gpay'}
-                  />
-                  <span className="custom-radio"></span>
-                  <div className="method-details"><span className="method-title">Google Pay (UPI)</span></div>
-                  <div className="card-icons">
-                    <img src="https://upload.wikimedia.org/wikipedia/commons/f/f2/Google_Pay_Logo.svg" alt="GPay" style={{ height: '16px' }} />
-                  </div>
-                </label>
-
-                {/* 3. Apple Pay */}
-                <label className={`method-option ${selectedPayment === 'apple' ? 'active' : ''}`}>
-                  <input
-                    type="radio"
-                    name="payment"
-                    onChange={() => setSelectedPayment('apple')}
-                    checked={selectedPayment === 'apple'}
-                  />
-                  <span className="custom-radio"></span>
-                  <div className="method-details"><span className="method-title">Apple Pay</span></div>
-                  <div className="card-icons">
-                    <img src="https://upload.wikimedia.org/wikipedia/commons/b/b0/Apple_Pay_logo.svg" alt="Apple Pay" style={{ height: '18px' }} />
-                  </div>
-                </label>
-
-                {/* 4. PayPal */}
-                <label className={`method-option ${selectedPayment === 'paypal' ? 'active' : ''}`}>
-                  <input
-                    type="radio"
-                    name="payment"
-                    onChange={() => setSelectedPayment('paypal')}
-                    checked={selectedPayment === 'paypal'}
-                  />
-                  <span className="custom-radio"></span>
-                  <div className="method-details"><span className="method-title">PayPal</span></div>
-                </label>
-
-              </div>
+              <p>Pay securely using Razorpay Checkout. Available payment methods appear in the payment window.</p>
             </section>
           </div>
 
@@ -429,7 +332,7 @@ const Checkout = () => {
                       {item.size && <p className="sp-size" style={{ fontSize: '11px', color: '#c48b9f', fontWeight: '600', margin: '2px 0' }}>Size: {item.size}</p>}
                       {getLiveStock(item) <= 0 && <p style={{ fontSize: '11px', color: '#c62828', fontWeight: '700', margin: '2px 0' }}>Out of stock</p>}
                       <p className="sp-qty">Qty: {item.qty}</p>
-                      <p className="sp-price">₹{item.price.toFixed(2)}</p>
+                      <p className="sp-price">₹{Number(item.price || 0).toFixed(2)}</p>
                     </div>
                   </div>
                 ))}
@@ -453,9 +356,9 @@ const Checkout = () => {
                 </div>
               </div>
 
-              <button className="place-order-btn" onClick={handlePlaceOrder} disabled={isPreparingOrder || Boolean(buyNowItem && !hasBuyNowItem)}>
+              <button className="place-order-btn" onClick={handlePlaceOrder} disabled={isPreparingOrder || paymentReceived || Boolean(buyNowItem && !hasBuyNowItem)}>
                 <Lock size={16} />
-                {isPreparingOrder ? 'Preparing order...' : buyNowItem && !hasBuyNowItem ? 'Adding item...' : 'Continue on WhatsApp'}
+                {paymentReceived ? 'Payment received' : isPreparingOrder ? 'Preparing payment...' : buyNowItem && !hasBuyNowItem ? 'Adding item...' : 'Pay with Razorpay'}
               </button>
             </div>
           </aside>
@@ -471,7 +374,7 @@ const Checkout = () => {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="checkout-alert-icon" aria-hidden="true">!</div>
-            <h2 id="checkout-alert-title">Stock update</h2>
+            <h2 id="checkout-alert-title">Checkout update</h2>
             <p>{checkoutAlert}</p>
             <button type="button" onClick={() => setCheckoutAlert('')}>Got it</button>
           </div>

@@ -7,7 +7,10 @@ import './OrderSuccess.css';
 const OrderSuccess = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [orderNumber] = useState(Math.floor(100000 + Math.random() * 900000));
+  const orderIds = location.state?.orderIds;
+  const [orders, setOrders] = useState([]);
+  const [detailsError, setDetailsError] = useState('');
+  const [loadingDetails, setLoadingDetails] = useState(false);
 
   // Get purchased items from navigation state
   const purchasedItems = location.state?.purchasedItems || [];
@@ -20,6 +23,31 @@ const OrderSuccess = () => {
   const [hasRated, setHasRated] = useState(false);
 
   const user = JSON.parse(localStorage.getItem("user"));
+  const userEmail = user?.email;
+
+  useEffect(() => {
+    if (!orderIds?.length || !userEmail) return;
+    let cancelled = false;
+    setLoadingDetails(true);
+    fetch(`${API_BASE_URL}/orders/${encodeURIComponent(userEmail)}`)
+      .then(response => {
+        if (!response.ok) throw new Error('Could not load order details.');
+        return response.json();
+      })
+      .then(allOrders => {
+        if (cancelled) return;
+        const matching = Array.isArray(allOrders)
+          ? allOrders.filter(order => orderIds.includes(String(order._id)))
+          : [];
+        setOrders(matching);
+        if (matching.length !== orderIds.length) setDetailsError('Some order details are unavailable. Check My Orders.');
+      })
+      .catch(() => {
+        if (!cancelled) setDetailsError('Could not load order details. Check My Orders.');
+      })
+      .finally(() => { if (!cancelled) setLoadingDetails(false); });
+    return () => { cancelled = true; };
+  }, [orderIds, userEmail]);
 
   const handleSubmitReview = async () => {
     if (rating === 0) {
@@ -75,7 +103,23 @@ const OrderSuccess = () => {
               <CheckCircle size={80} className="main-check-icon" />
             </div>
             <h1 className="success-title">Order Placed!</h1>
-            <p className="success-subtitle">Order #{orderNumber}</p>
+            {orderIds?.length > 0 && <p className="success-subtitle">Order reference #{String(orderIds[0]).slice(-8).toUpperCase()}</p>}
+          </div>
+        )}
+
+        {loadingDetails && <p>Loading order details...</p>}
+        {detailsError && <p role="alert">{detailsError}</p>}
+        {orders.length > 0 && (
+          <div className="success-order-details">
+            <h3>Order details</h3>
+            {orders.map(order => (
+              <div className="success-order-item" key={order._id}>
+                <strong>{order.productName}</strong>
+                <span>{order.size ? `Size: ${order.size} · ` : ''}Qty: {order.quantity}</span>
+                <span>₹{(Number(order.price) * Number(order.quantity)).toFixed(2)}</span>
+              </div>
+            ))}
+            <p>Items subtotal ₹{orders.reduce((sum, order) => sum + Number(order.price) * Number(order.quantity), 0).toFixed(2)}</p>
           </div>
         )}
 
@@ -157,6 +201,9 @@ const OrderSuccess = () => {
             </div>
 
             <div className="success-actions">
+              <button className="btn-primary" onClick={() => navigate('/orders')}>
+                My Orders
+              </button>
               <button className="btn-primary" onClick={() => navigate('/home')}>
                 Continue Shopping <ArrowRight size={18} />
               </button>
